@@ -155,6 +155,7 @@ export const api = {
         if (args.author) p.set('author', args.author);
         if (args.limit) p.set('limit', String(args.limit));
         if (args.before) p.set('before', args.before);
+        if (args.open !== undefined) p.set('open', String(args.open));
         return get(`/api/memories?${p}`);
     },
     getMemory: (memoryID) => {

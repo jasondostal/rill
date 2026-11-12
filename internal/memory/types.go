@@ -189,6 +189,10 @@ type RememberPayload struct {
 	Project string   `json:"project,omitempty"`
 	Valence Valence  `json:"valence,omitempty"` // only for kind=preference
 	Open    FlexBool `json:"open,omitempty"`    // ★ mark this memory an open loop; opened_at = created_at
+	// Due makes the open loop a tickler: it stays out of orient until this
+	// date, then surfaces at the top as due. Setting it implies Open.
+	// Accepts YYYY-MM-DD or RFC3339.
+	Due FlexDate `json:"due,omitempty"`
 
 	Entities []EntityDecl `json:"entities,omitempty"`
 	Edges    []EdgeDecl   `json:"edges,omitempty"`
@@ -336,4 +340,44 @@ func validValence(v Valence) bool {
 		}
 	}
 	return false
+}
+
+// FlexDate is an optional point in time that callers may write as a plain
+// date ("2026-11-20", read as midnight UTC) or a full RFC3339 timestamp. The
+// zero value means "not set"; empty strings and null decode to it.
+type FlexDate struct{ time.Time }
+
+// ParseFlexDate parses s as YYYY-MM-DD or RFC3339. Empty input is the zero
+// FlexDate with no error.
+func ParseFlexDate(s string) (FlexDate, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return FlexDate{}, nil
+	}
+	for _, layout := range []string{"2006-01-02", time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return FlexDate{t.UTC()}, nil
+		}
+	}
+	return FlexDate{}, fmt.Errorf("%q is not a date (use YYYY-MM-DD or RFC3339)", s)
+}
+
+func (d *FlexDate) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `"`)
+	if s == "null" {
+		s = ""
+	}
+	v, err := ParseFlexDate(s)
+	if err != nil {
+		return err
+	}
+	*d = v
+	return nil
+}
+
+func (d FlexDate) MarshalJSON() ([]byte, error) {
+	if d.IsZero() {
+		return []byte(`""`), nil
+	}
+	return []byte(`"` + d.UTC().Format(time.RFC3339) + `"`), nil
 }

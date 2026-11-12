@@ -45,7 +45,8 @@ func (t *RememberTool) Definition() mcp.ToolDefinition {
 				"author":  map[string]any{"type": "string", "description": "Your real model id (e.g. claude-fable-5-2) or a human handle."},
 				"project": map[string]any{"type": "string", "description": "Optional scope, e.g. 'rill' or 'homelab'."},
 				"valence": map[string]any{"type": "string", "enum": []string{"positive", "negative", "neutral"}, "description": "Only for kind=preference."},
-				"open":    map[string]any{"type": "boolean", "description": "true ONLY for a real to-do someone must still act on. It stays in orient until closed with edit_memory(open=false), so do not set it on status notes or finished work."},
+				"open":    map[string]any{"type": "boolean", "description": "true ONLY for something someone must still do or check ('don't let me forget X'). It stays in orient until closed with edit_memory(outcome=...), so never set it on status notes or finished work."},
+				"due":     map[string]any{"type": "string", "description": "Optional, YYYY-MM-DD. Makes the open loop a tickler: it stays out of orient until that date, then shows at the top as due. Implies open."},
 				"entities": map[string]any{
 					"type":        "array",
 					"description": "The things this claim is about. Optional. An exact name or known alias joins the existing entity; a new name creates one.",
@@ -661,7 +662,7 @@ func NewEditMemoryTool(s *memory.Store) *EditMemoryTool { return &EditMemoryTool
 func (t *EditMemoryTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "edit_memory",
-		Description:    "Patch mutable fields on an existing memory (summary, details, tags, valence, project, pinned, open). Re-embeds the summary if changed. Recomputes derived_card on every entity the memory mentions. IMMUTABLE: id, kind, author, created_at (use forget + remember to change those). Author required for audit. CURATION DUTY: when you READ a memory and can see a claim has gone stale (a 'NOT yet' that since happened, a TODO that's done, a plan that was executed), edit it closed right then — mark resolved items resolved, keep the durable lesson, and leave the memory better than you found it.",
+		Description:    "Change an existing memory: summary, details, tags, valence, project, pinned, or its open-loop state. To close a loop pass outcome='what happened' (one line); to snooze one pass due='YYYY-MM-DD'. Re-embeds the summary if it changed. Cannot change id, kind, author or created_at. When you read a memory and can see it has gone stale (a to-do that is done, a 'not yet' that since happened), fix or close it then.",
 		RequiredScopes: []string{"write"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -674,6 +675,8 @@ func (t *EditMemoryTool) Definition() mcp.ToolDefinition {
 				"project":   map[string]any{"type": "string", "description": "New project scope; empty clears."},
 				"pinned":    map[string]any{"type": "boolean", "description": "★ pin/unpin this memory."},
 				"open":      map[string]any{"type": "boolean", "description": "Open/close this loop. false closes it (opened_at is retained)."},
+				"due":       map[string]any{"type": "string", "description": "YYYY-MM-DD. Sets or moves the loop's due date (a snooze); it stays out of orient until then. Empty string clears it."},
+				"outcome":   map[string]any{"type": "string", "description": "One line on how it ended, e.g. 'approved Nov 10'. Setting it closes the loop."},
 				"author":    map[string]any{"type": "string"},
 			},
 			"required": []string{"memory_id", "author"},
@@ -691,6 +694,8 @@ func (t *EditMemoryTool) Call(ctx context.Context, params json.RawMessage) (any,
 		Project  *string   `json:"project,omitempty"`
 		Pinned   *flexBool `json:"pinned,omitempty"`
 		Open     *flexBool `json:"open,omitempty"`
+		Due      *string   `json:"due,omitempty"`
+		Outcome  *string   `json:"outcome,omitempty"`
 		Author   string    `json:"author"`
 	}
 	if err := json.Unmarshal(params, &args); err != nil {
@@ -704,6 +709,8 @@ func (t *EditMemoryTool) Call(ctx context.Context, params json.RawMessage) (any,
 		Project: args.Project,
 		Pinned:  (*bool)(args.Pinned),
 		Open:    (*bool)(args.Open),
+		Due:     args.Due,
+		Outcome: args.Outcome,
 		Author:  args.Author,
 	})
 }

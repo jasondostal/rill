@@ -492,6 +492,10 @@ func (h *restHandler) handleListMemories(w http.ResponseWriter, r *http.Request)
 			q.Before = t
 		}
 	}
+	if v := qs.Get("open"); v != "" {
+		open := v == "true" || v == "1"
+		q.Open = &open
+	}
 	rows, err := h.memStore.ListMemories(r.Context(), q)
 	if err != nil {
 		writeStoreError(w, "list_memories", err, "")
@@ -539,6 +543,9 @@ type editMemoryReq struct {
 	Valence *string  `json:"valence,omitempty"`
 	Project *string  `json:"project,omitempty"`
 	Pinned  *bool    `json:"pinned,omitempty"`
+	Open    *bool    `json:"open,omitempty"`
+	Due     *string  `json:"due,omitempty"`
+	Outcome *string  `json:"outcome,omitempty"`
 	Author  string   `json:"author,omitempty"`
 }
 
@@ -570,6 +577,9 @@ func (h *restHandler) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 		Valence: req.Valence,
 		Project: req.Project,
 		Pinned:  req.Pinned,
+		Open:    req.Open,
+		Due:     req.Due,
+		Outcome: req.Outcome,
 		Author:  author,
 	}
 	detail, err := h.memStore.EditMemory(r.Context(), id, patch)

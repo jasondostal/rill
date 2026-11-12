@@ -1023,6 +1023,80 @@ func TestFindEntity(t *testing.T) {
 	}
 }
 
+// TestLoops_DueSnoozeAndCloseWithOutcome walks a tickler through its life:
+// created with a due date (which opens it), snoozed, closed with an outcome,
+// and reopened.
+func TestLoops_DueSnoozeAndCloseWithOutcome(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	var due FlexDate
+	if err := due.UnmarshalJSON([]byte(`"2026-01-05"`)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Remember(ctx, RememberPayload{
+		Summary: "Check whether App Review approved the build.", Kind: KindIdea, Author: "test", Due: due,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem, _ := s.GetMemory(ctx, res.MemoryID)
+	if !mem.Open || mem.DueAt == nil || mem.DueAt.Format("2006-01-02") != "2026-01-05" {
+		t.Fatalf("a due date should open the loop and be stored, got open=%v due=%v", mem.Open, mem.DueAt)
+	}
+
+	// Past due: orient lists it as DUE.
+	got, err := s.Orient(ctx, OrientQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Rendered, "**DUE 2026-01-05** Check whether App Review") {
+		t.Errorf("expected the loop as due in orient, got:\n%s", got.Rendered)
+	}
+
+	// Snooze far into the future: counted, not listed.
+	far := "2999-01-01"
+	if _, err := s.EditMemory(ctx, res.MemoryID, EditMemoryPatch{Due: &far, Author: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Orient(ctx, OrientQuery{})
+	if strings.Contains(got.Rendered, "Check whether App Review") && strings.Contains(got.Rendered, "DUE") {
+		t.Errorf("a snoozed loop must not be listed as due, got:\n%s", got.Rendered)
+	}
+	if !strings.Contains(got.Rendered, "1 snoozed until their due date") {
+		t.Errorf("expected the snoozed count, got:\n%s", got.Rendered)
+	}
+
+	// An outcome closes it and stamps closed_at.
+	outcome := "Approved on the first pass."
+	mem, err = s.EditMemory(ctx, res.MemoryID, EditMemoryPatch{Outcome: &outcome, Author: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mem.Open || mem.ClosedAt == nil || mem.Outcome != outcome {
+		t.Errorf("outcome should close the loop, got open=%v closed_at=%v outcome=%q", mem.Open, mem.ClosedAt, mem.Outcome)
+	}
+	got, _ = s.Orient(ctx, OrientQuery{})
+	if strings.Contains(got.Rendered, "## Open loops") {
+		t.Errorf("a closed loop should leave orient, got:\n%s", got.Rendered)
+	}
+
+	// Reopening clears the close stamp.
+	yes := true
+	mem, err = s.EditMemory(ctx, res.MemoryID, EditMemoryPatch{Open: &yes, Author: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mem.Open || mem.ClosedAt != nil {
+		t.Errorf("reopen should clear closed_at, got open=%v closed_at=%v", mem.Open, mem.ClosedAt)
+	}
+
+	bad := "someday"
+	if _, err := s.EditMemory(ctx, res.MemoryID, EditMemoryPatch{Due: &bad, Author: "test"}); !errors.Is(err, ErrInvalidPayload) {
+		t.Errorf("an unparseable due date should be a user-facing error, got %v", err)
+	}
+}
+
 // TestListMemories_OpenFilter: orient shows only the newest open loops, so
 // the rest must be reachable through list_memories(open=true).
 func TestListMemories_OpenFilter(t *testing.T) {

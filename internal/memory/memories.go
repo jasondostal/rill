@@ -34,6 +34,9 @@ type MemoryRow struct {
 	Pinned    bool       `json:"pinned"`
 	Open      bool       `json:"open"` // ★ open loop; NONE on unmigrated rows unmarshals to false
 	OpenedAt  *time.Time `json:"opened_at,omitempty"`
+	DueAt     *time.Time `json:"due_at,omitempty"`    // tickler date on an open loop
+	ClosedAt  *time.Time `json:"closed_at,omitempty"` // when the loop was closed
+	Outcome   string     `json:"outcome,omitempty"`   // how it ended
 	IsActive  bool       `json:"is_active"`
 	CreatedAt time.Time  `json:"created_at"`
 }
@@ -76,7 +79,7 @@ func (s *Store) ListMemories(ctx context.Context, q ListMemoriesQuery) ([]Memory
 
 	stmt := fmt.Sprintf(`SELECT
 		id, summary, details, kind, tags, author, project, valence,
-		pinned, open, opened_at, is_active, created_at
+		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at
 		FROM memory
 		WHERE %s
 		ORDER BY created_at DESC
@@ -106,6 +109,8 @@ type EditMemoryPatch struct {
 	Project *string  `json:"project,omitempty"` // optional; "" clears
 	Pinned  *bool    `json:"pinned,omitempty"`  // ★ toggle; nil = leave
 	Open    *bool    `json:"open,omitempty"`    // ★ toggle; nil = leave. false closes the loop (opened_at retained)
+	Due     *string  `json:"due,omitempty"`     // YYYY-MM-DD or RFC3339; "" clears. Setting a date (re)opens the loop — that is a snooze.
+	Outcome *string  `json:"outcome,omitempty"` // how the loop ended; setting it closes the loop. "" clears.
 	Author  string   `json:"author"`
 }
 
@@ -184,12 +189,46 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 	if patch.Pinned != nil {
 		sets = append(sets, fmt.Sprintf("pinned = %t", *patch.Pinned))
 	}
-	if patch.Open != nil {
-		sets = append(sets, fmt.Sprintf("open = %t", *patch.Open))
-		// Stamp opened_at the first time a loop opens; a close (open:false) or a
-		// re-affirmed open on an already-open loop leaves the original date alone.
-		if *patch.Open && before.OpenedAt == nil {
-			sets = append(sets, fmt.Sprintf("opened_at = %s", EscapeDatetime(now())))
+	// Loop state. A due date (re)opens the loop — that is what a snooze is —
+	// and an outcome closes it, unless the caller says otherwise explicitly.
+	openPatch := patch.Open
+	if patch.Due != nil {
+		due, derr := ParseFlexDate(*patch.Due)
+		if derr != nil {
+			return nil, errs("due: %s", derr)
+		}
+		if due.IsZero() {
+			sets = append(sets, "due_at = NONE")
+		} else {
+			sets = append(sets, fmt.Sprintf("due_at = %s", EscapeDatetime(due.Time)))
+			if openPatch == nil {
+				yes := true
+				openPatch = &yes
+			}
+		}
+	}
+	if patch.Outcome != nil {
+		if *patch.Outcome == "" {
+			sets = append(sets, "outcome = NONE")
+		} else {
+			sets = append(sets, fmt.Sprintf("outcome = %s", EscapeStr(strings.TrimSpace(*patch.Outcome))))
+			if openPatch == nil {
+				no := false
+				openPatch = &no
+			}
+		}
+	}
+	if openPatch != nil {
+		sets = append(sets, fmt.Sprintf("open = %t", *openPatch))
+		if *openPatch {
+			// Stamp opened_at the first time a loop opens; a re-affirmed open
+			// leaves the original date alone. Reopening clears the close stamp.
+			if before.OpenedAt == nil {
+				sets = append(sets, fmt.Sprintf("opened_at = %s", EscapeDatetime(now())))
+			}
+			sets = append(sets, "closed_at = NONE")
+		} else if before.Open {
+			sets = append(sets, fmt.Sprintf("closed_at = %s", EscapeDatetime(now())))
 		}
 	}
 
@@ -200,7 +239,7 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 	// separately from contentChanged rather than folded in.
 	contentChanged := summaryPatch != nil || detailsPatch != nil ||
 		patch.Tags != nil || patch.Valence != nil || patch.Project != nil
-	orientAffecting := contentChanged || patch.Open != nil
+	orientAffecting := contentChanged || openPatch != nil || patch.Due != nil || patch.Outcome != nil
 
 	if summaryPatch != nil {
 		if emb := s.embedForWrite(ctx, *summaryPatch); emb != nil {
@@ -239,7 +278,7 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 }
 
 // normalizeMemoryID ensures the id suffix is backtick-wrapped so SurrealQL
-// can parse it. Memory ids look like `memory:`20260523T033406.061014636Z``
+// can parse it. Memory ids look like `memory:`20260523T033406.061014636Z“
 // where the suffix starts with a digit and contains dots — SurrealDB
 // requires backticks around such identifiers. URLs strip the backticks for
 // cleanliness; this is where we put them back.
@@ -296,7 +335,7 @@ func (s *Store) GetMemory(ctx context.Context, memID string) (*MemoryDetail, err
 	// Memory row.
 	stmt := fmt.Sprintf(`SELECT
 		id, summary, details, kind, tags, author, project, valence,
-		pinned, open, opened_at, is_active, created_at
+		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at
 		FROM %s;`, memID)
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {

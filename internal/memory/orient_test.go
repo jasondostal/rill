@@ -183,8 +183,8 @@ func TestRenderGlobalOrient_ShowsTopOfEachListAndCountsTheRest(t *testing.T) {
 		"- project-number-0 — A long sentence",
 		"_596 other projects: project-number-4, project-number-5, project-number-6, +593 more",
 		"_+15 more → list_memories_",
-		"## Open loops (100, newest first)",
-		"_+95 older → list_memories(open=true)",
+		"## Open loops (100)",
+		"_+95 more → list_memories(open=true)_",
 		"Entities: person 400, project 600, tool 3000",
 		"Documents: 500",
 	} {
@@ -332,5 +332,60 @@ func TestRenderFocusBody_NoCard(t *testing.T) {
 	got := renderFocusBody(detail, nil, nil, nil, nil, 200)
 	if !strings.Contains(got, "## Focus: ghost") {
 		t.Errorf("expected Focus header even with no card content, got:\n%s", got)
+	}
+}
+
+func TestWriteLoops_DueFirstSnoozedHidden(t *testing.T) {
+	at := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
+	loops := []openLoopRow{
+		{Summary: "undated newest", OpenedAt: "2026-11-11T00:00:00Z"},
+		{Summary: "due yesterday", Project: "sounder", OpenedAt: "2026-11-01T00:00:00Z", DueAt: "2026-11-11T00:00:00Z"},
+		{Summary: "snoozed to friday", OpenedAt: "2026-11-02T00:00:00Z", DueAt: "2026-11-14T00:00:00Z"},
+		{Summary: "long overdue", OpenedAt: "2026-10-01T00:00:00Z", DueAt: "2026-10-20T00:00:00Z"},
+		{Summary: "undated older", OpenedAt: "2026-10-05T00:00:00Z"},
+	}
+	var b strings.Builder
+	writeLoops(&b, loops, at, orientLimits{Loops: 3, MemChars: 160})
+	got := b.String()
+
+	if !strings.HasPrefix(got, "## Open loops (5, 2 due)\n") {
+		t.Errorf("header should count loops and due items, got:\n%s", got)
+	}
+	overdue := strings.Index(got, "**DUE 2026-10-20** long overdue")
+	yesterday := strings.Index(got, "**DUE 2026-11-11** [sounder] due yesterday")
+	undated := strings.Index(got, "- undated newest")
+	if overdue < 0 || yesterday < 0 || undated < 0 || !(overdue < yesterday && yesterday < undated) {
+		t.Errorf("expected most-overdue, then due, then undated, got:\n%s", got)
+	}
+	if strings.Contains(got, "snoozed to friday") {
+		t.Errorf("a loop whose due date has not arrived must not be listed, got:\n%s", got)
+	}
+	if !strings.Contains(got, "_+1 more, 1 snoozed until their due date → list_memories(open=true)_") {
+		t.Errorf("expected the hidden and snoozed counts, got:\n%s", got)
+	}
+
+	b.Reset()
+	writeLoops(&b, nil, at, orientLimits{Loops: 3})
+	if b.Len() != 0 {
+		t.Errorf("no loops should render nothing, got %q", b.String())
+	}
+}
+
+func TestParseFlexDate(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026-11-20":           "2026-11-20T00:00:00Z",
+		"2026-11-20T15:30:00Z": "2026-11-20T15:30:00Z",
+		" 2026-11-20 ":         "2026-11-20T00:00:00Z",
+	} {
+		got, err := ParseFlexDate(in)
+		if err != nil || got.Format(time.RFC3339) != want {
+			t.Errorf("ParseFlexDate(%q) = %v, %v; want %s", in, got, err, want)
+		}
+	}
+	if got, err := ParseFlexDate(""); err != nil || !got.IsZero() {
+		t.Errorf("empty input should be the zero date, got %v, %v", got, err)
+	}
+	if _, err := ParseFlexDate("next friday"); err == nil {
+		t.Error("free text should not parse as a date")
 	}
 }

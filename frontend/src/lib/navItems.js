@@ -4,6 +4,7 @@
 import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 import Network from '@lucide/svelte/icons/network';
 import Brain from '@lucide/svelte/icons/brain';
+import BellRing from '@lucide/svelte/icons/bell-ring';
 import FileText from '@lucide/svelte/icons/file-text';
 import Search from '@lucide/svelte/icons/search';
 import Compass from '@lucide/svelte/icons/compass';
@@ -14,6 +15,7 @@ export const icons = {
   dashboard: LayoutDashboard,
   entities: Network,
   memories: Brain,
+  loops: BellRing,
   documents: FileText,
   search: Search,
   orient: Compass,
@@ -27,6 +29,7 @@ export const navItems = [
   { href: '/', label: 'Dashboard', section: 'dashboard', match: (p) => p === '/' },
   { href: '/entities', label: 'Entities', section: 'entities', match: (p) => p.startsWith('/entities') },
   { href: '/memories', label: 'Memories', section: 'memories', match: (p) => p.startsWith('/memories') },
+  { href: '/loops', label: 'Loops', section: 'loops', match: (p) => p.startsWith('/loops') },
   { href: '/documents', label: 'Documents', section: 'documents', match: (p) => p.startsWith('/documents') },
   { href: '/search', label: 'Search', section: 'search', match: (p) => p.startsWith('/search') },
   { href: '/orient', label: 'Orient', section: 'orient', match: (p) => p.startsWith('/orient') },

@@ -267,6 +267,10 @@ func buildMemoryInsert(id string, p RememberPayload, txTime, eventTime time.Time
 	if p.Open {
 		openedAtExpr = EscapeDatetime(txTime) // opened_at = created_at (transaction time)
 	}
+	dueExpr := "NONE"
+	if !p.Due.IsZero() {
+		dueExpr = EscapeDatetime(p.Due.Time)
+	}
 
 	return fmt.Sprintf(`CREATE %s SET
 		summary    = %s,
@@ -281,6 +285,7 @@ func buildMemoryInsert(id string, p RememberPayload, txTime, eventTime time.Time
 		is_active  = true,
 		open       = %t,
 		opened_at  = %s,
+		due_at     = %s,
 		embedding  = %s,
 		created_at = %s,
 		updated_at = %s;`,
@@ -296,6 +301,7 @@ func buildMemoryInsert(id string, p RememberPayload, txTime, eventTime time.Time
 		validUntilExpr,
 		p.Open,
 		openedAtExpr,
+		dueExpr,
 		embJSON,
 		EscapeDatetime(txTime), // created_at = transaction time
 		EscapeDatetime(txTime), // updated_at = transaction time
@@ -587,6 +593,10 @@ func (s *Store) repairPayload(ctx context.Context, p *RememberPayload) []string 
 	if p.Valence != "" && !validValence(p.Valence) {
 		note("valence %q is not one of %v; ignored.", p.Valence, ValidValences)
 		p.Valence = ""
+	}
+	// A due date only means something on an open loop.
+	if !p.Due.IsZero() && !bool(p.Open) {
+		p.Open = true
 	}
 
 	// existingType finds the type an entity name already has in the graph.

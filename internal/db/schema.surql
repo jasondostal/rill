@@ -40,6 +40,9 @@ DEFINE FIELD IF NOT EXISTS is_active     ON memory TYPE bool DEFAULT true;
 DEFINE FIELD IF NOT EXISTS pinned        ON memory TYPE bool DEFAULT false;  -- ★ user-pinned (sidecar / web row action)
 DEFINE FIELD IF NOT EXISTS open          ON memory TYPE bool DEFAULT false; -- open loop; existing rows read as NONE == closed
 DEFINE FIELD IF NOT EXISTS opened_at     ON memory TYPE option<datetime>;   -- set when open flips true; retained on close
+DEFINE FIELD IF NOT EXISTS due_at        ON memory TYPE option<datetime>;   -- tickler: an open loop stays out of orient until this passes
+DEFINE FIELD IF NOT EXISTS closed_at     ON memory TYPE option<datetime>;   -- set when an open loop is closed
+DEFINE FIELD IF NOT EXISTS outcome       ON memory TYPE option<string>;     -- one line on how a closed loop ended
 DEFINE FIELD IF NOT EXISTS created_at    ON memory TYPE datetime DEFAULT time::now();
 DEFINE FIELD IF NOT EXISTS updated_at    ON memory TYPE datetime DEFAULT time::now();
 

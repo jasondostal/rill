@@ -754,26 +754,7 @@ func renderGlobalOrient(d orientData, lim orientLimits) string {
 		b.WriteString("\n")
 	}
 
-	if len(d.Loops) > 0 {
-		b.WriteString(fmt.Sprintf("## Open loops (%d, newest first)\n", len(d.Loops)))
-		for i, l := range d.Loops {
-			if i >= lim.Loops {
-				b.WriteString(fmt.Sprintf("_+%d older → list_memories(open=true); close finished ones with edit_memory(open=false)_\n", len(d.Loops)-i))
-				break
-			}
-			prefix := ""
-			if l.Project != "" {
-				prefix = fmt.Sprintf("[%s] ", l.Project)
-			}
-			opened := l.OpenedAt
-			if len(opened) < 10 {
-				opened = l.CreatedAt // defensive: opened_at should always be set alongside open=true
-			}
-			b.WriteString(fmt.Sprintf("- %s%s _(opened %s)_\n",
-				prefix, truncateForOrient(l.Summary, lim.MemChars), datePart(opened)))
-		}
-		b.WriteString("\n")
-	}
+	writeLoops(&b, d.Loops, d.Generated, lim)
 
 	// Map — counts and pointers only. Names worth knowing are in the sections
 	// above; everything else is one tool call away.
@@ -785,6 +766,79 @@ func renderGlobalOrient(d orientData, lim orientLimits) string {
 	b.WriteString(fmt.Sprintf("Entities: %s · Documents: %d\n", strings.Join(typeParts, ", "), d.DocTotal))
 	b.WriteString("_pull: recall · get_entity · list_entities · list_memories · doc_list / doc_get · orient(project=…)_\n")
 	return b.String()
+}
+
+// splitLoops sorts open loops into the three states a reader cares about:
+// due (a due date that has arrived, most overdue first), undated (in the order
+// given), and snoozed (a due date still in the future).
+func splitLoops(loops []openLoopRow, at time.Time) (due, undated, snoozed []openLoopRow) {
+	for _, l := range loops {
+		if l.DueAt == "" {
+			undated = append(undated, l)
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, l.DueAt)
+		if err != nil || !t.After(at) {
+			due = append(due, l)
+		} else {
+			snoozed = append(snoozed, l)
+		}
+	}
+	sort.SliceStable(due, func(i, j int) bool { return due[i].DueAt < due[j].DueAt })
+	return due, undated, snoozed
+}
+
+// writeLoops renders the Open loops section: everything that is due first,
+// then the newest undated loops, up to the cap. Snoozed loops are counted, not
+// listed — staying out of the way until their date is the point of a due date.
+func writeLoops(b *strings.Builder, loops []openLoopRow, at time.Time, lim orientLimits) {
+	if len(loops) == 0 {
+		return
+	}
+	due, undated, snoozed := splitLoops(loops, at)
+	b.WriteString(fmt.Sprintf("## Open loops (%d", len(loops)))
+	if len(due) > 0 {
+		b.WriteString(fmt.Sprintf(", %d due", len(due)))
+	}
+	b.WriteString(")\n")
+
+	shown := 0
+	line := func(l openLoopRow, marker string) {
+		prefix := ""
+		if l.Project != "" {
+			prefix = fmt.Sprintf("[%s] ", l.Project)
+		}
+		opened := l.OpenedAt
+		if len(opened) < 10 {
+			opened = l.CreatedAt // defensive: opened_at should always be set alongside open=true
+		}
+		b.WriteString(fmt.Sprintf("- %s%s%s _(opened %s)_\n",
+			marker, prefix, truncateForOrient(l.Summary, lim.MemChars), datePart(opened)))
+		shown++
+	}
+	for _, l := range due {
+		if shown >= lim.Loops {
+			break
+		}
+		line(l, fmt.Sprintf("**DUE %s** ", datePart(l.DueAt)))
+	}
+	for _, l := range undated {
+		if shown >= lim.Loops {
+			break
+		}
+		line(l, "")
+	}
+	var rest []string
+	if hidden := len(due) + len(undated) - shown; hidden > 0 {
+		rest = append(rest, fmt.Sprintf("+%d more", hidden))
+	}
+	if len(snoozed) > 0 {
+		rest = append(rest, fmt.Sprintf("%d snoozed until their due date", len(snoozed)))
+	}
+	if len(rest) > 0 {
+		b.WriteString("_" + strings.Join(rest, ", ") + " → list_memories(open=true)_\n")
+	}
+	b.WriteString("_done with one? edit_memory(outcome=\"what happened\") closes it; edit_memory(due=\"YYYY-MM-DD\") snoozes it_\n\n")
 }
 
 // writeRules renders the Rules section. With max > 0 each rule is cut to a
@@ -1140,7 +1194,11 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 			if len(opened) >= 10 {
 				openedDate = opened[:10]
 			}
-			b.WriteString(fmt.Sprintf("- %s _(opened %s)_\n", truncateForOrient(l.Summary, memMax), openedDate))
+			marker := ""
+			if l.DueAt != "" {
+				marker = fmt.Sprintf("**due %s** ", datePart(l.DueAt))
+			}
+			b.WriteString(fmt.Sprintf("- %s%s _(opened %s)_\n", marker, truncateForOrient(l.Summary, memMax), openedDate))
 		}
 		b.WriteString("\n")
 	}
@@ -1422,6 +1480,7 @@ type openLoopRow struct {
 	Project   string `json:"project"`
 	OpenedAt  string `json:"opened_at"`
 	CreatedAt string `json:"created_at"`
+	DueAt     string `json:"due_at"` // "" when the loop has no due date
 }
 
 // fetchOpenLoops returns every is_active memory flagged open=true — unlike
@@ -1434,7 +1493,7 @@ func (s *Store) fetchOpenLoops(ctx context.Context, project string) ([]openLoopR
 	if project != "" {
 		filters = append(filters, fmt.Sprintf("(project = %s OR project IS NONE)", EscapeStr(project)))
 	}
-	stmt := fmt.Sprintf(`SELECT id, summary, project, opened_at, created_at FROM memory WHERE %s ORDER BY opened_at ASC LIMIT 100;`,
+	stmt := fmt.Sprintf(`SELECT id, summary, project, opened_at, created_at, due_at FROM memory WHERE %s ORDER BY opened_at ASC LIMIT 500;`,
 		strings.Join(filters, " AND "))
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
