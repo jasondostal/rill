@@ -27,6 +27,11 @@ import (
 // mentioned plus both endpoints of every edge). Then orient_cache scopes
 // are marked stale.
 func (s *Store) Remember(ctx context.Context, p RememberPayload) (*RememberResult, error) {
+	// Repair before validating. A remember call should land: anything the
+	// server can fix on its own (an unknown kind, an entity type that does not
+	// match the graph, an edge that names an undeclared endpoint) is fixed and
+	// reported back in Notes instead of rejecting the whole memory.
+	notes := s.repairPayload(ctx, &p)
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -73,7 +78,7 @@ func (s *Store) Remember(ctx context.Context, p RememberPayload) (*RememberResul
 		return nil, err
 	}
 
-	results := &RememberResult{MemoryID: memID}
+	results := &RememberResult{MemoryID: memID, Notes: notes}
 	if spillNote != "" {
 		results.Notes = append(results.Notes, spillNote)
 	}
@@ -94,9 +99,17 @@ func (s *Store) Remember(ctx context.Context, p RememberPayload) (*RememberResul
 		if err != nil {
 			return nil, fmt.Errorf("upsert entity %s:%s: %w", e.Type, e.Name, err)
 		}
+		entityIDByKey[key] = ref.ID
+		if hint != nil {
+			results.ConsolidationHints = append(results.ConsolidationHints, *hint)
+		}
+		if touched[ref.ID] {
+			// Two declarations resolved to the same node (e.g. the same name
+			// under two types, one folded into the other). Plan it once.
+			continue
+		}
 		writes = append(writes, stmt)
 		results.Entities = append(results.Entities, *ref)
-		entityIDByKey[key] = ref.ID
 		touched[ref.ID] = true
 
 		// Mentions edge: memory -> entity.
@@ -109,10 +122,6 @@ func (s *Store) Remember(ctx context.Context, p RememberPayload) (*RememberResul
 				return nil, fmt.Errorf("set version for %s: %w", ref.ID, err)
 			}
 			writes = append(writes, verStmts...)
-		}
-
-		if hint != nil {
-			results.ConsolidationHints = append(results.ConsolidationHints, *hint)
 		}
 	}
 
@@ -361,11 +370,12 @@ func (s *Store) planUpsertEntity(ctx context.Context, e EntityDecl, author strin
 		}
 	}
 
-	// 2b) Cross-type exact-slug soft-block: the same name already existing
-	// under a DIFFERENT type is almost always the same thing mistyped (tool vs
-	// concept, project vs tool) — the dupe class none of the same-type checks
-	// can see. Six point reads, best-effort (a read error never blocks the
-	// write). force_new overrides for genuine homonyms.
+	// 2b) Cross-type exact-slug resolution: the same name already existing
+	// under a DIFFERENT type is almost always the same thing typed differently
+	// (tool vs concept, project vs organization) — the dupe class none of the
+	// same-type checks can see. Fold into the existing node and say so, rather
+	// than rejecting the memory. Six point reads, best-effort (a read error
+	// never blocks the write). force_new creates a genuine homonym instead.
 	if !e.ForceNew {
 		for _, other := range ValidEntityTypes {
 			if other == e.Type {
@@ -375,25 +385,35 @@ func (s *Store) planUpsertEntity(ctx context.Context, e EntityDecl, author strin
 			if perr != nil || peer == nil || peer.IsMerged {
 				continue
 			}
-			return nil, nil, "", errs(
-				"%q already exists as a %s (%s). If it's the SAME thing, declare it with type:%s; "+
-					"if the two types should become one node, call merge_entity with allow_cross_type:true; "+
-					"if it's genuinely a different thing sharing the name, set force_new:true on this entity.",
-				e.Name, other, peer.ID, other)
+			ref, stmt := planBumpEntity(peer, e, author, txTime, eventTime)
+			ref.Type = other
+			hint := &ConsolidationHint{
+				Kind:     "entity_type_resolved",
+				Subject:  rid,
+				Existing: peer.ID,
+				Note: fmt.Sprintf("%q already exists as a %s (%s), so this memory was linked to that node instead of creating %s. "+
+					"If it is genuinely a different thing sharing the name, re-declare it with force_new:true.",
+					e.Name, other, peer.ID, rid),
+			}
+			return ref, hint, stmt, nil
 		}
 	}
 
-	// 2c) Lexical variant soft-block: a name that looks like an alternate form
-	// of an existing same-type entity (shared distinctive token, not a
-	// specialization sibling) is rejected so the caller reuses/merges instead
-	// of duplicating. Overridable per-entity via force_new.
+	// 2c) Lexical variant hint: a name that looks like an alternate form of an
+	// existing same-type entity is still created — the hint names the
+	// candidate so the caller can merge_entity if they are the same thing.
+	// See dedup_lexical.go for why this is a hint and not a rejection.
+	var lexHint *ConsolidationHint
 	if !e.ForceNew {
 		if cand := lexicalDupCandidate(entityTokens(e.Name, e.Aliases), peers, lexDFMax); cand != nil {
-			return nil, nil, "", errs(
-				"new %s %q looks like an alternate form of existing %s (%q). "+
-					"If it's the SAME thing, declare it using the existing name (or call merge_entity); "+
-					"if it's genuinely DIFFERENT, set force_new:true on this entity to override.",
-				e.Type, e.Name, cand.ID, cand.Name)
+			lexHint = &ConsolidationHint{
+				Kind:     "entity_lexical_similar",
+				Subject:  rid,
+				Existing: cand.ID,
+				Note: fmt.Sprintf("created %s %q; it may be an alternate form of existing %s (%q). "+
+					"If they are the same thing, merge_entity(source=%s, target=%s).",
+					e.Type, e.Name, cand.ID, cand.Name, rid, cand.ID),
+			}
 		}
 	}
 
@@ -406,8 +426,8 @@ func (s *Store) planUpsertEntity(ctx context.Context, e EntityDecl, author strin
 	emb := s.embedForWrite(ctx, text)
 
 	// 4) Look for vector-similar existing entities (same type) → consolidation hint.
-	var hint *ConsolidationHint
-	if emb != nil {
+	hint := lexHint
+	if emb != nil && hint == nil {
 		near, err := s.nearestEntity(ctx, e.Type, emb, 0.20)
 		if err == nil && near != nil && !strings.EqualFold(near.Name, e.Name) {
 			hint = &ConsolidationHint{
@@ -540,4 +560,127 @@ func mergeAliases(existing, additions []string) []string {
 		out = append(out, a)
 	}
 	return out
+}
+
+// repairPayload fixes what it safely can in a remember() payload before
+// validation, and returns one note per repair so the caller learns the right
+// shape without losing the memory. Nothing here invents content: it only
+// resolves ambiguity the graph or the payload itself already answers.
+//
+//   - kind missing or unknown → "fact"
+//   - an invalid valence is cleared
+//   - an entity with a missing/unknown type takes the type of an existing
+//     entity with that exact name, else "concept"
+//   - an edge missing subject, object or predicate is dropped
+//   - an edge endpoint whose type does not match its declaration takes the
+//     declared entity's type; an endpoint that was never declared is declared
+//     (existing entity's type if the name exists, else the type given);
+//     with no usable type at all the edge is dropped
+func (s *Store) repairPayload(ctx context.Context, p *RememberPayload) []string {
+	var notes []string
+	note := func(format string, args ...any) { notes = append(notes, fmt.Sprintf(format, args...)) }
+
+	if !validKind(p.Kind) {
+		note("kind %q is not one of %v; stored as \"fact\".", p.Kind, ValidKinds)
+		p.Kind = KindFact
+	}
+	if p.Valence != "" && !validValence(p.Valence) {
+		note("valence %q is not one of %v; ignored.", p.Valence, ValidValences)
+		p.Valence = ""
+	}
+
+	// existingType finds the type an entity name already has in the graph.
+	existingType := func(name string) EntityType {
+		for _, t := range ValidEntityTypes {
+			if ent, err := s.fetchEntity(ctx, entityRecID(t, name)); err == nil && ent != nil && !ent.IsMerged {
+				return t
+			}
+		}
+		return ""
+	}
+
+	entities := p.Entities[:0:0]
+	for i, e := range p.Entities {
+		e.Name = strings.TrimSpace(e.Name)
+		if e.Name == "" {
+			note("entities[%d] has no name; dropped.", i)
+			continue
+		}
+		if !validEntityType(e.Type) {
+			given := e.Type
+			if t := existingType(e.Name); t != "" {
+				e.Type = t
+			} else {
+				e.Type = EntityConcept
+			}
+			note("entity %q had type %q (allowed: %v); used %q.", e.Name, given, ValidEntityTypes, e.Type)
+		}
+		entities = append(entities, e)
+	}
+	p.Entities = entities
+
+	// declaredType returns the type(s) a name was declared with.
+	declaredTypes := func(name string) []EntityType {
+		var out []EntityType
+		for _, e := range p.Entities {
+			if normalizeName(e.Name) == normalizeName(name) {
+				out = append(out, e.Type)
+			}
+		}
+		return out
+	}
+	// resolveEndpoint returns the type to use for an edge endpoint, declaring
+	// the entity if it was never declared. ok=false means the edge is unusable.
+	resolveEndpoint := func(i int, role, name string, given EntityType) (EntityType, bool) {
+		types := declaredTypes(name)
+		for _, t := range types {
+			if t == given {
+				return given, true
+			}
+		}
+		if len(types) == 1 {
+			if given != "" {
+				note("edges[%d] %s %q was typed %q but declared as %q; used %q.", i, role, name, given, types[0], types[0])
+			}
+			return types[0], true
+		}
+		if len(types) > 1 {
+			note("edges[%d] %s %q is declared under several types and the edge names none of them; edge dropped.", i, role, name)
+			return "", false
+		}
+		t := existingType(name)
+		if t == "" && validEntityType(given) {
+			t = given
+		}
+		if t == "" {
+			note("edges[%d] %s %q is not in entities[] and has no usable type; edge dropped.", i, role, name)
+			return "", false
+		}
+		p.Entities = append(p.Entities, EntityDecl{Name: name, Type: t})
+		note("edges[%d] %s %q was not in entities[]; declared it as %q.", i, role, name, t)
+		return t, true
+	}
+
+	edges := p.Edges[:0:0]
+	for i, e := range p.Edges {
+		e.Subject, e.Object, e.Predicate = strings.TrimSpace(e.Subject), strings.TrimSpace(e.Object), strings.TrimSpace(e.Predicate)
+		if e.Subject == "" || e.Object == "" || e.Predicate == "" {
+			note("edges[%d] is missing subject, object or predicate; edge dropped.", i)
+			continue
+		}
+		if e.Valence != "" && !validValence(e.Valence) {
+			note("edges[%d] valence %q is not one of %v; ignored.", i, e.Valence, ValidValences)
+			e.Valence = ""
+		}
+		var ok bool
+		if e.SubjectType, ok = resolveEndpoint(i, "subject", e.Subject, e.SubjectType); !ok {
+			continue
+		}
+		if e.ObjectType, ok = resolveEndpoint(i, "object", e.Object, e.ObjectType); !ok {
+			continue
+		}
+		edges = append(edges, e)
+	}
+	p.Edges = edges
+	return notes
 }

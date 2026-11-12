@@ -27,31 +27,58 @@ func NewRememberTool(s *memory.Store) *RememberTool { return &RememberTool{store
 
 func (t *RememberTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
-		Name:           "remember",
-		Description:    "Store an intentional memory in rill. rill is a GRAPH of durable claims, not a worklog — its value is that memories enrich entity cards. So most memories should TOUCH THE GRAPH: declare the entities the claim is about and the edge it asserts. A fact/insight/decision/procedure with NO entities and NO edges is a smell — it's almost always a log / status / changelog / 'what I did this session' entry, which belongs in git, not rill; reconsider or rewrite it as an atomic claim about something. Conversely, CREATE new entities freely when something genuinely new appears (a tool, project, concept, person) — don't ossify the graph or cram a new thing into an existing node. (rule / identity / preference memories may legitimately stand alone.) The agent declares entities + edges directly — no auto-extraction. Summary = ONE atomic fact-bearing claim — aim for ~3-4 sentences (~90 words / 600 chars), not a paragraph of updates. Going over is FINE: the overflow auto-spills into `details` (you'll get a note back), never an error — so don't pad and don't sweat the exact length. Details are unbounded. Auto-consolidates: same (subject, predicate, object) bumps the existing edge; exclusive predicates (works_at, version_is, etc.) supersede prior; valence flips on `prefers` supersede prior. Set author to your real model id (e.g. claude, kimi, deepseek) or a human handle. Do not use a generic default — attribution matters.",
+		Name: "remember",
+		Description: "Save one durable claim to rill. The only required fields are summary, kind and author; a call with just those is a complete write. " +
+			"Writes land: if something in the payload is off (unknown kind, an entity typed differently than the graph has it, an edge naming something you did not declare), rill repairs it and tells you what it did in `notes` / `consolidation_hints` instead of rejecting the memory. " +
+			"Summary = one claim in a few sentences, written to be found later; put elaboration in details (a long summary spills into details automatically). " +
+			"Entities and edges are how a memory joins the graph: name the things the claim is about when you know them, and an edge when the claim is a relationship (X uses Y, X part_of Y). If you are unsure whether an entity already exists, call find_entity first, or just declare it — exact names and aliases fold into the existing node. " +
+			"Save what will still matter in a later session: decisions and their reasons, preferences, facts about people/projects/tools, procedures that worked. Session logs and status updates belong in git. " +
+			"Set author to your real model id (e.g. claude-fable-5-2) or a human handle.",
 		RequiredScopes: []string{"write"},
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"summary": map[string]any{"type": "string", "description": "ONE atomic fact-bearing claim — aim for ~3-4 sentences (~600 chars). Embedded for vector recall, so write the claim, not the narration. Overflow auto-spills into details (no error), so don't pad or truncate to hit a length."},
-				"details": map[string]any{"type": "string", "description": "Optional narrative context. FTS-indexed but not embedded. Write durable claims: if you must record in-flight state (an open TODO, a 'NOT yet X', a remaining-steps plan), date-stamp it ('as of YYYY-MM-DD') and expect a later edit_memory to close it out when it resolves — undated open-items rot into false claims."},
-				"kind":    map[string]any{"type": "string", "description": "decision | preference | insight | procedure | fact | identity | rule | idea"},
+				"summary": map[string]any{"type": "string", "description": "The claim, in a few sentences (~600 chars). This is what recall searches, so state the fact itself, not that something happened."},
+				"details": map[string]any{"type": "string", "description": "Optional supporting detail, any length. Searchable by keyword. If you record something unfinished, date it ('as of YYYY-MM-DD')."},
+				"kind":    map[string]any{"type": "string", "enum": kindEnum(), "description": "What sort of claim this is. Use fact if unsure."},
 				"tags":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"author":  map[string]any{"type": "string", "description": "<human-handle> | claude | <named-agent>"},
-				"project": map[string]any{"type": "string", "description": "Optional scope (e.g. 'rill', 'homelab')."},
-				"valence": map[string]any{"type": "string", "description": "positive | negative | neutral (only for kind=preference)"},
-				"open":    map[string]any{"type": "boolean", "description": "Mark this memory an open loop (todo/pending); it surfaces in orient's 'Open loops' section until closed via edit_memory."},
+				"author":  map[string]any{"type": "string", "description": "Your real model id (e.g. claude-fable-5-2) or a human handle."},
+				"project": map[string]any{"type": "string", "description": "Optional scope, e.g. 'rill' or 'homelab'."},
+				"valence": map[string]any{"type": "string", "enum": []string{"positive", "negative", "neutral"}, "description": "Only for kind=preference."},
+				"open":    map[string]any{"type": "boolean", "description": "true ONLY for a real to-do someone must still act on. It stays in orient until closed with edit_memory(open=false), so do not set it on status notes or finished work."},
 				"entities": map[string]any{
 					"type":        "array",
-					"description": "The entities this claim is about — declare ALL of them; this is how the memory enriches the graph. Each: {name, type, aliases?, summary?, force_new?}. Type ∈ person|project|tool|organization|place|preference|concept. Reuse existing entities, and CREATE new ones freely for genuinely new things. DEDUP: exact name AND known aliases fold into the existing node automatically (so check the graph and prefer an existing entity's canonical name). A name that looks like an alternate FORM of an existing same-type entity (e.g. 'Acme CU' when 'Acme Communities Credit Union' exists) is REJECTED with the candidate named — reuse that name, or merge_entity, or set force_new:true on this one entity if it's genuinely distinct. An exact name match under a DIFFERENT type is also rejected (the same thing recorded under two types is the most common real dupe) — reuse the existing node's type, or force_new:true for a genuine homonym. Specializations (e.g. 'Rill Sidecar' alongside 'rill') are allowed through.",
-					"items":       map[string]any{"type": "object"},
+					"description": "The things this claim is about. Optional. An exact name or known alias joins the existing entity; a new name creates one.",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"name":      map[string]any{"type": "string"},
+							"type":      map[string]any{"type": "string", "enum": entityTypeEnum()},
+							"aliases":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Other names for the same thing."},
+							"summary":   map[string]any{"type": "string", "description": "One line saying what this is. Used wherever the entity is listed."},
+							"force_new": map[string]any{"type": "boolean", "description": "Create a separate entity even though the same name exists under another type (a genuine homonym)."},
+						},
+						"required": []string{"name", "type"},
+					},
 				},
 				"edges": map[string]any{
 					"type":        "array",
-					"description": "The relationships this claim asserts or updates — prefer declaring at least one when the claim is relational (X uses Y, X depends_on Y, X part_of Y, person works_at org). Each: {subject, subject_type, predicate, object, object_type, valence?, role_title?, weight?}. Both endpoints must also appear in entities[].",
-					"items":       map[string]any{"type": "object"},
+					"description": "Relationships this claim asserts. Optional. Any predicate string works (uses, depends_on, part_of, works_on, built, replaces, ...). prefers is person → preference and works_at is person → organization; other pairings are stored as generic assertions.",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"subject":      map[string]any{"type": "string", "description": "Entity name."},
+							"subject_type": map[string]any{"type": "string", "enum": entityTypeEnum()},
+							"predicate":    map[string]any{"type": "string"},
+							"object":       map[string]any{"type": "string", "description": "Entity name."},
+							"object_type":  map[string]any{"type": "string", "enum": entityTypeEnum()},
+							"valence":      map[string]any{"type": "string", "enum": []string{"positive", "negative", "neutral"}, "description": "For prefers."},
+							"role_title":   map[string]any{"type": "string", "description": "For works_at."},
+						},
+						"required": []string{"subject", "predicate", "object"},
+					},
 				},
-				"payload": map[string]any{"type": "string", "description": "ROBUSTNESS ESCAPE HATCH for MCP clients that mangle nested array params: the ENTIRE remember payload as one JSON string ({\"summary\":..,\"kind\":..,\"author\":..,\"entities\":[..],\"edges\":[..]}). If set, it is parsed server-side and WINS over the individual fields above. Some clients drop sibling scalar fields (notably `kind`) while serializing the entities/edges arrays, producing a spurious 'kind is empty' rejection; sending everything as a single string sidesteps that. Prefer the structured fields normally — reach for this only when a structured call fails."},
+				"payload": map[string]any{"type": "string", "description": "Fallback only: the whole payload as one JSON string, for clients that corrupt nested array params. If set it replaces the fields above. Use the structured fields normally."},
 			},
 			"required": []string{"summary", "kind", "author"},
 		},
@@ -88,12 +115,62 @@ func decodeToolArgs[T any](params json.RawMessage) (T, error) {
 		raw = json.RawMessage(wrapper.Payload)
 	}
 
+	raw = unwrapStringArrays(raw, "entities", "edges", "tags")
+
 	var v T
 	if err := json.Unmarshal(raw, &v); err != nil {
 		var zero T
 		return zero, err
 	}
 	return v, nil
+}
+
+// unwrapStringArrays repairs a common client quirk: an array param sent as a
+// JSON-encoded string ("entities": "[{...}]"). For each named key whose value
+// is a string that itself parses as a JSON array, the string is replaced by
+// that array. Anything else is left exactly as it was.
+func unwrapStringArrays(raw json.RawMessage, keys ...string) json.RawMessage {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return raw
+	}
+	changed := false
+	for _, k := range keys {
+		var str string
+		if json.Unmarshal(obj[k], &str) != nil {
+			continue
+		}
+		var arr []json.RawMessage
+		if json.Unmarshal([]byte(str), &arr) != nil {
+			continue
+		}
+		obj[k] = json.RawMessage(str)
+		changed = true
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func kindEnum() []string {
+	out := make([]string, len(memory.ValidKinds))
+	for i, k := range memory.ValidKinds {
+		out[i] = string(k)
+	}
+	return out
+}
+
+func entityTypeEnum() []string {
+	out := make([]string, len(memory.ValidEntityTypes))
+	for i, t := range memory.ValidEntityTypes {
+		out[i] = string(t)
+	}
+	return out
 }
 
 // flexBool is a bool that also accepts the string forms MCP clients commonly
@@ -369,7 +446,7 @@ func NewListEntitiesTool(s *memory.Store) *ListEntitiesTool { return &ListEntiti
 func (t *ListEntitiesTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "list_entities",
-		Description:    "Browse entities in the graph. Returns up to `limit` entities (default 100) matching the filters. Each row includes name, type, mention_count, promoted flag, and the system-rendered derived_card (truncated). Use this to discover what is in the graph before writing a remember() — the cheapest way to see the current state. Sort: mention_count (default), recent, or name.",
+		Description:    "Browse entities in the graph: name, type, aliases, one-line summary, mention count, promoted flag. Cards are not included; use get_entity for one entity's full state, or find_entity to look a name up.",
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -404,7 +481,53 @@ func (t *ListEntitiesTool) Call(ctx context.Context, params json.RawMessage) (an
 	if err != nil {
 		return nil, err
 	}
+	// Cards stay out of the listing: with them a default call returned over
+	// 200K characters. get_entity returns one entity's card in full.
+	for i := range rows {
+		rows[i].DerivedCard, rows[i].HandNotes = "", ""
+	}
 	return map[string]any{"entities": rows}, nil
+}
+
+// ============================================================
+// find_entity
+// ============================================================
+
+type FindEntityTool struct{ store *memory.Store }
+
+func NewFindEntityTool(s *memory.Store) *FindEntityTool { return &FindEntityTool{store: s} }
+
+func (t *FindEntityTool) Definition() mcp.ToolDefinition {
+	return mcp.ToolDefinition{
+		Name:           "find_entity",
+		Description:    "Look up entities by name. Returns the closest few matches (id, name, type, aliases, one-line summary) across all types. Use it before remember() when you are not sure whether something is already in the graph or what it is called there.",
+		RequiredScopes: []string{"read"},
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string", "description": "A name or part of one."},
+				"type":  map[string]any{"type": "string", "enum": entityTypeEnum(), "description": "Optional: only this type."},
+				"limit": map[string]any{"type": "integer", "description": "Max matches (default 5)."},
+			},
+			"required": []string{"query"},
+		},
+	}
+}
+
+func (t *FindEntityTool) Call(ctx context.Context, params json.RawMessage) (any, error) {
+	var args struct {
+		Query string            `json:"query"`
+		Type  memory.EntityType `json:"type"`
+		Limit int               `json:"limit"`
+	}
+	if err := json.Unmarshal(params, &args); err != nil {
+		return nil, err
+	}
+	matches, err := t.store.FindEntity(ctx, args.Query, args.Type, args.Limit)
+	if err != nil {
+		return nil, asUserFacing(err)
+	}
+	return map[string]any{"matches": matches}, nil
 }
 
 type GetEntityTool struct{ store *memory.Store }
@@ -687,6 +810,7 @@ func RegisterMemoryTools(registry *mcp.Registry, store *memory.Store) {
 	registry.Register(NewCloseEdgeTool(store))
 	registry.Register(NewListEntitiesTool(store))
 	registry.Register(NewGetEntityTool(store))
+	registry.Register(NewFindEntityTool(store))
 	registry.Register(NewListMemoriesTool(store))
 	registry.Register(NewEditMemoryTool(store))
 	registry.Register(NewGetMemoryTool(store))

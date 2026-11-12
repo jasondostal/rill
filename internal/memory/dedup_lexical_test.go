@@ -169,3 +169,56 @@ func keys(m map[string]bool) []string {
 	}
 	return out
 }
+
+// Every pair here was REJECTED by the old single-shared-token rule in real
+// use, and none is a duplicate. None may produce even a hint.
+func TestLexicalDupCandidate_RealFalsePositives(t *testing.T) {
+	pairs := [][2]string{
+		{"Pirate Weather", "CARROT Weather"},
+		{"Fire Sandbox Game", "ESP32 Game and Watch"},
+		{"Dana Whitfield", "Dana Okafor"},
+		{"Sounder Go To navigation", "Sounder ink-and-signal theme"},
+		{"Hitman GO", "birdnet-go"},
+		{"Mini Metro", "Mini Shai-Hulud npm worm"},
+		{"Wisconsin DNR", "Wisconsin Historical Society"},
+		{"Git trainer", "Hold'em trainer"},
+		{"Service Worker", "Enterprise Service Bus"},
+		{"Home Assistant", "Home Solar Repeater"},
+		{"Node.js", "Three.js"},
+	}
+	for _, p := range pairs {
+		peers := []peerEntity{{ID: "x:peer", Name: p[1], tokens: entityTokens(p[1], nil)}}
+		if got := lexicalDupCandidate(entityTokens(p[0], nil), peers, lexDFMax); got != nil {
+			t.Errorf("%q vs %q: expected no candidate, got %q", p[0], p[1], got.Name)
+		}
+	}
+}
+
+func TestInitialismLink(t *testing.T) {
+	tok := func(s string) map[string]bool { return entityTokens(s, nil) }
+	if !initialismLink(tok("Acme CU"), tok("Acme Communities Credit Union")) {
+		t.Error("CU should read as initials of Communities/Credit Union")
+	}
+	if initialismLink(tok("Pirate Weather"), tok("CARROT Weather")) {
+		t.Error("unrelated names must not link")
+	}
+}
+
+func TestRelationAccepts(t *testing.T) {
+	cases := []struct {
+		table, subj, obj string
+		want             bool
+	}{
+		{"prefers", "person:ada", "preference:tea", true},
+		{"prefers", "person:ada", "project:rill", false},
+		{"works_at", "person:ada", "organization:acme", true},
+		{"works_at", "project:rill", "organization:acme", false},
+		{"uses", "project:rill", "project:other", true},
+		{"assertion", "tool:a", "place:b", true},
+	}
+	for _, c := range cases {
+		if got := relationAccepts(c.table, c.subj, c.obj); got != c.want {
+			t.Errorf("relationAccepts(%s, %s, %s) = %v, want %v", c.table, c.subj, c.obj, got, c.want)
+		}
+	}
+}

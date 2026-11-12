@@ -4,52 +4,57 @@ package memory
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 )
 
-// The lexical variant block rejects an alternate surface form of an existing
-// same-type entity, names the candidate, and is overridable via force_new.
-func TestRemember_LexicalVariantBlock(t *testing.T) {
+// A name that looks like an abbreviated form of an existing entity is still
+// created — the memory lands — and the result carries a hint naming the
+// candidate so the caller can merge. A name that merely shares one word with
+// an existing entity gets no hint at all.
+func TestRemember_LexicalVariantHints(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
 	if _, err := s.Remember(ctx, RememberPayload{
-		Summary: "Ada works at Acme Communities Credit Union.",
+		Summary: "Ada works at Acme Communities Credit Union and uses CARROT Weather.",
 		Kind:    KindFact, Author: "claude",
-		Entities: []EntityDecl{{Name: "Acme Communities Credit Union", Type: EntityOrganization}},
+		Entities: []EntityDecl{
+			{Name: "Acme Communities Credit Union", Type: EntityOrganization},
+			{Name: "CARROT Weather", Type: EntityTool},
+		},
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
-	// "Acme CU" is an alternate form → blocked, user-facing, names the candidate.
-	_, err := s.Remember(ctx, RememberPayload{
+	res, err := s.Remember(ctx, RememberPayload{
 		Summary: "Acme CU rolled out a new portal.",
 		Kind:    KindFact, Author: "claude",
 		Entities: []EntityDecl{{Name: "Acme CU", Type: EntityOrganization}},
 	})
-	if err == nil {
-		t.Fatal("expected Acme CU to be blocked as a variant")
-	}
-	if !errors.Is(err, ErrInvalidPayload) {
-		t.Fatalf("block should be user-facing (ErrInvalidPayload), got %v", err)
-	}
-	if !strings.Contains(err.Error(), "organization:acme_communities_credit_union") {
-		t.Fatalf("block should name the candidate entity, got %v", err)
-	}
-
-	// force_new overrides → a distinct org is created.
-	res, err := s.Remember(ctx, RememberPayload{
-		Summary: "Acme CU rolled out a new portal.",
-		Kind:    KindFact, Author: "claude",
-		Entities: []EntityDecl{{Name: "Acme CU", Type: EntityOrganization, ForceNew: true}},
-	})
 	if err != nil {
-		t.Fatalf("force_new should succeed: %v", err)
+		t.Fatalf("a look-alike name must not reject the memory: %v", err)
 	}
 	if len(res.Entities) != 1 || !res.Entities[0].Created {
-		t.Fatalf("force_new should create a new entity, got %+v", res.Entities)
+		t.Fatalf("Acme CU should be created, got %+v", res.Entities)
+	}
+	if len(res.ConsolidationHints) != 1 || res.ConsolidationHints[0].Kind != "entity_lexical_similar" ||
+		res.ConsolidationHints[0].Existing != "organization:acme_communities_credit_union" {
+		t.Fatalf("expected a lexical hint naming the candidate, got %+v", res.ConsolidationHints)
+	}
+
+	// The false positive that lost a real memory on 2026-11-11.
+	res, err = s.Remember(ctx, RememberPayload{
+		Summary: "Pirate Weather is a Dark Sky compatible forecast API.",
+		Kind:    KindFact, Author: "claude",
+		Entities: []EntityDecl{{Name: "Pirate Weather", Type: EntityTool}},
+	})
+	if err != nil {
+		t.Fatalf("Pirate Weather must be accepted: %v", err)
+	}
+	for _, h := range res.ConsolidationHints {
+		if h.Kind == "entity_lexical_similar" {
+			t.Errorf("one shared word is not evidence of a duplicate, got hint %+v", h)
+		}
 	}
 }
 

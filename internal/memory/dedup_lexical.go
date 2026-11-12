@@ -24,10 +24,18 @@ import (
 //     same-type entity's *alias*, resolve to that entity (handled in
 //     planUpsertEntity using fetchTypePeers) instead of creating a new one.
 //
-//  2. Variant soft-block: if the new name shares a *distinctive* token with an
-//     existing same-type entity but is NOT in a subset/specialization
-//     relationship with it, treat it as a likely alternate form and reject the
-//     write (overridable via force_new).
+//  2. Variant hint: if the new name shares distinctive tokens with an existing
+//     same-type entity, is NOT in a subset/specialization relationship with
+//     it, and the evidence is strong (two shared distinctive tokens, or one
+//     plus an initialism link such as "CU" ~ "Credit Union"), the write still
+//     lands and the caller gets a consolidation hint naming the candidate.
+//
+// This used to REJECT the write on a single shared distinctive token. Measured
+// against real traffic that was wrong essentially every time it fired ("Pirate
+// Weather" vs "CARROT Weather", "Node.js" vs "Three.js"):
+// replayed over a 650-entity graph it would have refused 19% of the entities
+// already in it, and each refusal threw away the whole memory. A duplicate
+// entity costs one merge_entity later; a rejected write costs the memory.
 //
 // The subset exception is the crux. Without it, every specialization sibling in
 // the graph would false-positive: "Azure" vs "Azure DevOps", "Kimi" vs "Kimi
@@ -169,12 +177,52 @@ func (s *Store) fetchTypePeers(ctx context.Context, t EntityType) ([]peerEntity,
 	return rows, nil
 }
 
+// initialismLink reports whether a token private to one side spells the
+// initials of tokens private to the other — "cu" against {communities, credit,
+// union}. That is the signature of an abbreviated alternate form, and it is
+// what separates "Acme CU" ~ "Acme Communities Credit Union" from two
+// unrelated names that merely share a word.
+func initialismLink(a, b map[string]bool) bool {
+	return spellsInitials(a, b) || spellsInitials(b, a)
+}
+
+func spellsInitials(short, long map[string]bool) bool {
+	initials := map[byte]bool{}
+	longPrivate := 0
+	for t := range long {
+		if !short[t] {
+			initials[t[0]] = true
+			longPrivate++
+		}
+	}
+	if longPrivate < 2 {
+		return false
+	}
+	for t := range short {
+		if long[t] || len(t) < 2 || len(t) > longPrivate || isAllDigits(t) {
+			continue
+		}
+		all := true
+		for i := 0; i < len(t); i++ {
+			if !initials[t[i]] {
+				all = false
+				break
+			}
+		}
+		if all {
+			return true
+		}
+	}
+	return false
+}
+
 // lexicalDupCandidate scans peers for a likely VARIANT (alternate surface form)
-// of a new entity with the given tokens. A peer qualifies when it shares at
-// least one token that is distinctive within the type (document frequency
-// ≤ dfMax across peers) AND is not in a subset/specialization relationship with
-// the new entity in either direction. Returns the best candidate (most
-// distinctive shared tokens) or nil when there's no variant to block on.
+// of a new entity with the given tokens. A peer qualifies when it is not in a
+// subset/specialization relationship with the new entity in either direction
+// AND the evidence is strong: at least two shared tokens that are distinctive
+// within the type (document frequency ≤ dfMax across peers), or one such token
+// plus an initialism link. Returns the best candidate (most distinctive shared
+// tokens) or nil. The result feeds a non-blocking hint, never a rejection.
 func lexicalDupCandidate(newTokens map[string]bool, peers []peerEntity, dfMax int) *peerEntity {
 	if len(newTokens) == 0 || len(peers) == 0 {
 		return nil
@@ -204,6 +252,9 @@ func lexicalDupCandidate(newTokens map[string]bool, peers []peerEntity, dfMax in
 			if p.tokens[tok] && df[tok] <= dfMax {
 				score++
 			}
+		}
+		if score < 2 && !(score == 1 && initialismLink(newTokens, p.tokens)) {
+			continue
 		}
 		if score > bestScore {
 			bestScore = score

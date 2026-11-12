@@ -77,7 +77,9 @@ var ValidValences = []Valence{
 // valid_until = now and superseded_by = new_edge_id.
 //
 // Non-exclusive predicates (uses, depends_on, mentioned_with, etc.)
-// are additive: multiple coexist.
+// are additive: multiple coexist. `owns` is deliberately NOT exclusive: a
+// person owns many things at once, and treating it as exclusive silently
+// closed every earlier `owns` edge (decided 2026-10-18).
 var ExclusivePredicates = map[string]bool{
 	"works_at":      true,
 	"version_is":    true,
@@ -85,7 +87,6 @@ var ExclusivePredicates = map[string]bool{
 	"role_at":       true,
 	"married_to":    true,
 	"employer_of":   true,
-	"owns":          true,
 	"current_focus": true,
 	"status_is":     true,
 }
@@ -204,10 +205,10 @@ type RememberPayload struct {
 // want to confirm. E.g. a new entity is vector-close to an existing one
 // but the names don't match exactly.
 type ConsolidationHint struct {
-	Kind     string  `json:"kind"`     // "entity_vector_similar"
-	Subject  string  `json:"subject"`  // record id of the new entity
-	Existing string  `json:"existing"` // record id of the similar existing entity
-	Distance float64 `json:"distance"` // cosine distance
+	Kind     string  `json:"kind"`               // entity_vector_similar | entity_lexical_similar | entity_type_resolved
+	Subject  string  `json:"subject"`            // record id of the new entity
+	Existing string  `json:"existing"`           // record id of the similar existing entity
+	Distance float64 `json:"distance,omitempty"` // cosine distance (vector hints only)
 	Note     string  `json:"note"`
 }
 
@@ -226,6 +227,7 @@ type EdgeRef struct {
 	Subject    string `json:"subject_id"`
 	Object     string `json:"object_id"`
 	Superseded string `json:"superseded_edge_id,omitempty"`
+	Note       string `json:"note,omitempty"` // set when the edge was stored differently than declared
 }
 
 // RememberResult is the return value of Remember().

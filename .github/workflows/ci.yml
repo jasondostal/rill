@@ -58,6 +58,22 @@ jobs:
           # this job started above.
           RILL_TEST_SURREAL_URL: ws://localhost:8000
         run: go test -race -coverprofile=coverage.out ./...
+      # The memory package's integration suite is behind a build tag and wipes
+      # its tables, so it gets a dedicated namespace with the schema applied.
+      # It used to run only by hand, and sat broken on main unnoticed.
+      - name: Run integration tests
+        env:
+          RILL_TEST_SURREAL_URL: http://localhost:8000
+          RILL_TEST_SURREAL_NS: rill_test
+          RILL_TEST_SURREAL_DB: test
+          RILL_SURREAL_USER: root
+          RILL_SURREAL_PASS: root
+        run: |
+          curl -sf -u root:root -H 'Accept: application/json' -X POST http://localhost:8000/sql \
+            -d 'DEFINE NAMESPACE IF NOT EXISTS rill_test; USE NS rill_test; DEFINE DATABASE IF NOT EXISTS test;' >/dev/null
+          curl -sf -u root:root -H 'Accept: application/json' -H 'Surreal-NS: rill_test' -H 'Surreal-DB: test' \
+            -X POST http://localhost:8000/sql --data-binary @internal/db/schema.surql >/dev/null
+          go test -tags=integration ./internal/memory/
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:

@@ -36,7 +36,7 @@ Enums:
   kinds         decision | preference | insight | procedure | fact | identity | rule | idea
   entity types  person | project | tool | organization | place | preference | concept
   valences      positive | negative | neutral   (only for kind=preference / predicate=prefers)
-  exclusive predicates (auto-close prior): works_at, version_is, lives_at, role_at, married_to, employer_of, owns, current_focus, status_is
+  exclusive predicates (auto-close prior): works_at, version_is, lives_at, role_at, married_to, employer_of, current_focus, status_is
 
 Common workflows:
   Browse:   rill entities                       # list all entities

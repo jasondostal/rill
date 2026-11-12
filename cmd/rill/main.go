@@ -164,7 +164,7 @@ func main() {
 	// MCP tool registry.
 	registry := mcp.NewRegistry()
 	mcptools.RegisterMemoryTools(registry, memStore)
-	rilllog.Logger().Info("mcp: memory tools registered (remember, recall, orient, add_edge, close_edge, list_entities, get_entity, list_memories, get_memory, promote, demote, forget, merge_entity)")
+	rilllog.Logger().Info("mcp: memory tools registered (remember, recall, orient, add_edge, close_edge, list_entities, get_entity, find_entity, list_memories, get_memory, promote, demote, forget, merge_entity)")
 	mcptools.RegisterDocumentTools(registry, docStore)
 	rilllog.Logger().Info("mcp: document tools registered (doc_put, doc_get, doc_list, doc_delete)")
 

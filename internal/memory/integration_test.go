@@ -14,6 +14,8 @@ package memory
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -123,11 +125,13 @@ func TestRemember_HappyPath(t *testing.T) {
 }
 
 // Strict validation: every edge endpoint must be declared in entities[].
-func TestRemember_RejectsUndeclaredEdgeEndpoints(t *testing.T) {
+// An edge endpoint that was never listed in entities[] is declared for the
+// caller (with a note) rather than rejecting the memory.
+func TestRemember_DeclaresUndeclaredEdgeEndpoints(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := s.Remember(ctx, RememberPayload{
+	res, err := s.Remember(ctx, RememberPayload{
 		Summary: "Widget version v0.7", Kind: KindFact, Author: "claude",
 		Entities: []EntityDecl{
 			{Name: "Widget", Type: EntityTool}, // v0.7 NOT declared
@@ -138,11 +142,14 @@ func TestRemember_RejectsUndeclaredEdgeEndpoints(t *testing.T) {
 				Object:    "v0.7", ObjectType: EntityConcept},
 		},
 	})
-	if err == nil {
-		t.Fatal("expected validation error for undeclared object")
+	if err != nil {
+		t.Fatalf("an undeclared endpoint must not reject the memory: %v", err)
 	}
-	if !strings.Contains(err.Error(), "not declared") {
-		t.Errorf("expected 'not declared' in error, got: %v", err)
+	if len(res.Entities) != 2 || len(res.Edges) != 1 {
+		t.Fatalf("expected Widget + v0.7 and one edge, got %+v / %+v", res.Entities, res.Edges)
+	}
+	if len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "was not in entities[]") {
+		t.Errorf("expected a note about the declared endpoint, got %q", res.Notes)
 	}
 }
 
@@ -824,10 +831,11 @@ func TestMergeEntity_CrossType(t *testing.T) {
 	}
 }
 
-// TestRemember_CrossTypeExactNameBlock verifies the write-time guard: an exact
-// name that already exists under a different type is soft-blocked with the
-// candidate named, and force_new lets a genuine homonym through.
-func TestRemember_CrossTypeExactNameBlock(t *testing.T) {
+// TestRemember_CrossTypeNameFolds verifies an exact name that already exists
+// under a different type is linked to the existing node (with a hint naming
+// it) instead of rejecting the memory, and that force_new still creates a
+// genuine homonym.
+func TestRemember_CrossTypeNameFolds(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
@@ -839,25 +847,199 @@ func TestRemember_CrossTypeExactNameBlock(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	_, err := s.Remember(ctx, RememberPayload{
-		Summary: "Mercury is a concept in alchemy.",
+	res, err := s.Remember(ctx, RememberPayload{
+		Summary: "Mercury got a new scanner.",
 		Kind:    "fact", Author: "test",
-		Entities: []EntityDecl{{Name: "Mercury", Type: EntityConcept}},
+		Entities: []EntityDecl{{Name: "Mercury", Type: EntityConcept}, {Name: "Scanner", Type: EntityTool}},
+		Edges: []EdgeDecl{{Subject: "Mercury", SubjectType: EntityConcept, Predicate: "uses",
+			Object: "Scanner", ObjectType: EntityTool}},
 	})
-	if err == nil {
-		t.Fatal("expected cross-type exact-name declaration to be rejected")
+	if err != nil {
+		t.Fatalf("a wrong-type declaration must not reject the memory: %v", err)
 	}
-	if !strings.Contains(err.Error(), "tool:mercury") {
-		t.Errorf("error should name the existing candidate, got: %v", err)
+	if res.Entities[0].ID != "tool:mercury" || res.Entities[0].Created || res.Entities[0].Type != EntityTool {
+		t.Errorf("expected the existing tool:mercury to be reused, got %+v", res.Entities[0])
+	}
+	if len(res.ConsolidationHints) != 1 || res.ConsolidationHints[0].Kind != "entity_type_resolved" ||
+		res.ConsolidationHints[0].Existing != "tool:mercury" {
+		t.Errorf("expected an entity_type_resolved hint naming tool:mercury, got %+v", res.ConsolidationHints)
+	}
+	if len(res.Edges) != 1 || res.Edges[0].Subject != "tool:mercury" {
+		t.Errorf("the edge should attach to the resolved node, got %+v", res.Edges)
+	}
+	if ent, _ := s.fetchEntity(ctx, "concept:mercury"); ent != nil {
+		t.Errorf("no concept:mercury should have been created")
 	}
 
-	// force_new overrides for a genuine homonym.
-	if _, err := s.Remember(ctx, RememberPayload{
+	// force_new creates a genuine homonym.
+	res, err = s.Remember(ctx, RememberPayload{
 		Summary: "Mercury is also a Roman god.",
 		Kind:    "fact", Author: "test",
 		Entities: []EntityDecl{{Name: "Mercury", Type: EntityPerson, ForceNew: true}},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("force_new homonym should be allowed: %v", err)
+	}
+	if res.Entities[0].ID != "person:mercury" || !res.Entities[0].Created {
+		t.Errorf("force_new should create person:mercury, got %+v", res.Entities[0])
+	}
+}
+
+// TestRemember_RepairsPayloadInsteadOfRejecting is the contract that a
+// remember call lands: every defect here used to reject the whole memory.
+func TestRemember_RepairsPayloadInsteadOfRejecting(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.Remember(ctx, RememberPayload{
+		Summary: "Squall is a weather app.", Kind: KindFact, Author: "test",
+		Entities: []EntityDecl{{Name: "Squall", Type: EntityProject}},
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	res, err := s.Remember(ctx, RememberPayload{
+		Summary: "Ada likes Squall and wants it to use Pirate Weather.",
+		Kind:    "reference", // not a kind
+		Author:  "test",
+		Entities: []EntityDecl{
+			{Name: "Ada", Type: EntityPerson},
+			{Name: "Squall", Type: ""}, // untyped: the graph knows it is a project
+		},
+		Edges: []EdgeDecl{
+			// prefers person → project: not allowed on the typed prefers table.
+			{Subject: "Ada", SubjectType: EntityPerson, Predicate: "prefers", Object: "Squall", ObjectType: EntityProject, Valence: ValencePositive},
+			// object never declared, but typed.
+			{Subject: "Squall", SubjectType: EntityProject, Predicate: "uses", Object: "Pirate Weather", ObjectType: EntityTool},
+			// endpoint types omitted entirely.
+			{Subject: "Ada", Predicate: "works_on", Object: "Squall"},
+			// unusable: no object.
+			{Subject: "Ada", SubjectType: EntityPerson, Predicate: "likes"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("a repairable payload must land, got: %v", err)
+	}
+	if len(res.Notes) < 4 {
+		t.Errorf("expected a note per repair, got %q", res.Notes)
+	}
+	mem, err := s.GetMemory(ctx, res.MemoryID)
+	if err != nil || mem == nil || mem.Kind != string(KindFact) {
+		t.Errorf("unknown kind should be stored as fact, got %+v (%v)", mem, err)
+	}
+	ids := map[string]bool{}
+	for _, e := range res.Entities {
+		ids[e.ID] = true
+	}
+	for _, want := range []string{"person:ada", "project:squall", "tool:pirate_weather"} {
+		if !ids[want] {
+			t.Errorf("expected entity %s, got %+v", want, res.Entities)
+		}
+	}
+	if len(res.Edges) != 3 {
+		t.Fatalf("expected 3 edges (the object-less one dropped), got %+v", res.Edges)
+	}
+	if !strings.HasPrefix(res.Edges[0].ID, "assertion:") || res.Edges[0].Note == "" {
+		t.Errorf("person prefers project should land on the generic assertion table with a note, got %+v", res.Edges[0])
+	}
+	if !strings.HasPrefix(res.Edges[1].ID, "uses:") || !strings.HasPrefix(res.Edges[2].ID, "works_on:") {
+		t.Errorf("unexpected edge tables: %+v", res.Edges)
+	}
+
+	// Repeating the off-table prefers edge consolidates instead of duplicating.
+	res2, err := s.Remember(ctx, RememberPayload{
+		Summary: "Ada still likes Squall.", Kind: KindFact, Author: "test",
+		Entities: []EntityDecl{{Name: "Ada", Type: EntityPerson}, {Name: "Squall", Type: EntityProject}},
+		Edges: []EdgeDecl{{Subject: "Ada", SubjectType: EntityPerson, Predicate: "prefers",
+			Object: "Squall", ObjectType: EntityProject, Valence: ValencePositive}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Edges[0].ID != res.Edges[0].ID {
+		t.Errorf("repeat of the same edge should bump the existing one, got %s vs %s", res2.Edges[0].ID, res.Edges[0].ID)
+	}
+
+	// A summary is still required: there is nothing to repair it from.
+	if _, err := s.Remember(ctx, RememberPayload{Kind: KindFact, Author: "test"}); !errors.Is(err, ErrInvalidPayload) {
+		t.Errorf("an empty summary should still be rejected, got %v", err)
+	}
+}
+
+// TestRemember_OwnsIsNotExclusive: a person owns many things at once; a new
+// owns edge must not close the earlier one.
+func TestRemember_OwnsIsNotExclusive(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, thing := range []string{"Boat", "Truck"} {
+		res, err := s.Remember(ctx, RememberPayload{
+			Summary: "Ada owns a " + thing + ".", Kind: KindFact, Author: "test",
+			Entities: []EntityDecl{{Name: "Ada", Type: EntityPerson}, {Name: thing, Type: EntityConcept}},
+			Edges:    []EdgeDecl{{Subject: "Ada", SubjectType: EntityPerson, Predicate: "owns", Object: thing, ObjectType: EntityConcept}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Edges[0].Superseded != "" {
+			t.Errorf("owns %s superseded %s; owns must be additive", thing, res.Edges[0].Superseded)
+		}
+	}
+}
+
+// TestFindEntity covers the look-before-you-write path: exact name, alias,
+// partial name, and no match.
+func TestFindEntity(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.Remember(ctx, RememberPayload{
+		Summary: "Seed.", Kind: KindFact, Author: "test",
+		Entities: []EntityDecl{
+			{Name: "Acme Communities Credit Union", Type: EntityOrganization, Aliases: []string{"ACCU"}, Summary: "A credit union. Regulated."},
+			{Name: "CARROT Weather", Type: EntityTool},
+			{Name: "rill", Type: EntityProject},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{
+		"accu":           "organization:acme_communities_credit_union",
+		"credit union":   "organization:acme_communities_credit_union",
+		"Carrot Weather": "tool:carrot_weather",
+		"RILL":           "project:rill",
+	} {
+		got, err := s.FindEntity(ctx, query, "", 0)
+		if err != nil || len(got) == 0 || got[0].ID != want {
+			t.Errorf("FindEntity(%q) = %+v (%v), want first match %s", query, got, err, want)
+		}
+	}
+	if got, _ := s.FindEntity(ctx, "accu", "", 0); len(got) > 0 && got[0].Summary != "A credit union." {
+		t.Errorf("expected a one-line summary, got %q", got[0].Summary)
+	}
+	if got, _ := s.FindEntity(ctx, "zeppelin", "", 0); len(got) != 0 {
+		t.Errorf("expected no match, got %+v", got)
+	}
+	if got, _ := s.FindEntity(ctx, "rill", EntityTool, 0); len(got) != 0 {
+		t.Errorf("type filter should exclude project:rill, got %+v", got)
+	}
+}
+
+// TestListMemories_OpenFilter: orient shows only the newest open loops, so
+// the rest must be reachable through list_memories(open=true).
+func TestListMemories_OpenFilter(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, open := range []bool{true, false} {
+		if _, err := s.Remember(ctx, RememberPayload{Summary: fmt.Sprintf("memory open=%t", open),
+			Kind: KindFact, Author: "test", Open: FlexBool(open)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yes, no := true, false
+	if rows, err := s.ListMemories(ctx, ListMemoriesQuery{Open: &yes}); err != nil || len(rows) != 1 || !rows[0].Open {
+		t.Errorf("open=true should return only the open memory, got %+v (%v)", rows, err)
+	}
+	if rows, err := s.ListMemories(ctx, ListMemoriesQuery{Open: &no}); err != nil || len(rows) != 1 || rows[0].Open {
+		t.Errorf("open=false should return only the closed memory, got %+v (%v)", rows, err)
 	}
 }
 

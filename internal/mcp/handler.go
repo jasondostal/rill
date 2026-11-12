@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/jasondostal/rill/internal/auth"
 	rilllog "github.com/jasondostal/rill/internal/log"
@@ -89,7 +90,7 @@ func (h *Handler) handleInitialize(_ json.RawMessage) (any, error) {
 		"protocolVersion": "2024-11-05",
 		"serverInfo": map[string]string{
 			"name":    "rill",
-			"version": "0.4.2",
+			"version": "0.5.0",
 		},
 		"capabilities": map[string]any{
 			"tools": map[string]bool{},
@@ -137,7 +138,17 @@ func (h *Handler) handleToolsCall(ctx context.Context, params json.RawMessage) (
 		return nil, fmt.Errorf("forbidden — your token lacks the required scope for this operation")
 	}
 
+	// One line per tool call, success or failure. Without the successes there
+	// is no denominator: a failure rate can only be reconstructed from client
+	// transcripts.
+	start := time.Now()
 	result, err := h.registry.Call(ctx, p.Name, p.Arguments)
+	outcome := "ok"
+	if err != nil {
+		outcome = "error"
+	}
+	rilllog.Logger().Info("mcp: tool call", "tool", p.Name, "caller", id.Type+"/"+id.Name,
+		"outcome", outcome, "ms", time.Since(start).Milliseconds())
 	if err != nil {
 		return nil, err
 	}

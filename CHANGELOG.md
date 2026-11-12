@@ -4,6 +4,58 @@ All notable changes to Rill are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — Writes land, orient stays small
+
+Rill had become hard for agents to use: about one `remember` call in five was
+rejected, and the boot blob had grown past what clients will accept. This
+release changes both.
+
+### Changed
+- **`remember` repairs instead of rejecting.** An unknown `kind` is stored as
+  `fact`; an entity with a missing or wrong type takes the type the graph
+  already has for that name; an edge that names an undeclared entity declares
+  it; an unusable edge is dropped. Each repair comes back in `notes`. A
+  summary and an author are still required.
+- **A name that exists under another type is reused, not refused.** Declaring
+  `organization:Acme` when `project:Acme` exists links the memory to the
+  existing node and returns an `entity_type_resolved` hint. `force_new` still
+  creates a genuine homonym.
+- **The "alternate form" check is a hint and needs real evidence.** It used to
+  reject a write when a new name shared one uncommon word with an existing
+  entity, which was wrong nearly every time ("Pirate Weather" vs "CARROT
+  Weather"). It now needs two shared distinctive words, or one plus an
+  initialism ("Acme CU" ~ "Acme Communities Credit Union"), and only adds an
+  `entity_lexical_similar` hint; the entity is created either way.
+- **`prefers` and `works_at` between other types are stored as generic
+  assertions** instead of failing at the database. The edge result says so.
+- **`owns` is no longer an exclusive predicate.** A new `owns` edge used to
+  close the previous one.
+- **Global orient is held to a size budget** (`orient.budget_chars`, default
+  10000). Rules render as headlines (`orient.rule_chars`), the owner card is
+  reduced to identity lines and a count, projects are listed by recency with
+  the rest by name, and recent memories and open loops show the newest ten.
+  On a 650-entity graph it went from about 58K characters to under 10K.
+- **`list_entities` no longer returns cards.** A default call returned over
+  200K characters. Use `get_entity` for one entity's card.
+- The `remember` tool schema now describes entities and edges as typed objects
+  with enums, and its description is a fraction of the length.
+
+### Added
+- **`find_entity`**: look a name up before writing. Returns the closest few
+  entities with id, type, aliases and a one-line summary.
+- **`list_memories(open=…)`** to list open loops.
+- One log line per MCP tool call (tool, caller, outcome, duration), so a
+  failure rate can be read from the server.
+- The integration suite runs in CI.
+
+### Fixed
+- **Health checks are no longer audited, and the audit log is pruned after 90
+  days.** The container healthcheck wrote a row every few seconds; on one
+  install that was over a million rows and 97% of the database.
+- Array parameters sent as a JSON-encoded string (`"entities": "[...]"`) are
+  accepted.
+- Entity hooks no longer cut inside names like `example.dev`.
+
 ## [0.4.2] — Security: OAuth consent, setup gate, client IPs
 
 Three fixes from a code review. If you run Rill behind a reverse proxy with
