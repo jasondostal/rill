@@ -41,6 +41,7 @@ func newAuditLogger(ctx context.Context, d *db.DB, trustedProxies []string) *aud
 	for i := 0; i < a.workers; i++ {
 		go a.worker()
 	}
+	go a.pruneLoop(ctx)
 	// Lifecycle: when ctx is cancelled, close the queue so workers exit.
 	if ctx != nil {
 		go func() {
@@ -74,10 +75,56 @@ type auditSnapshot struct {
 	llmModel     string
 }
 
+// auditRetention is how long audit rows are kept. The log exists to answer
+// "who did what recently"; it is not an archive.
+const auditRetention = 90 * 24 * time.Hour
+
+// unauditedPath reports whether a request is infrastructure noise rather than
+// an action worth a forensic record. The container healthcheck alone hits
+// /health every few seconds: audited, it wrote over a million rows in six
+// months and made up 97% of the database.
+func unauditedPath(path string) bool {
+	return path == "/health" || path == "/healthz" || path == "/favicon.ico"
+}
+
+// pruneLoop deletes audit rows older than auditRetention, once at startup and
+// then daily, until ctx is cancelled.
+func (a *auditLogger) pruneLoop(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	tick := time.NewTicker(24 * time.Hour)
+	defer tick.Stop()
+	for {
+		a.prune()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (a *auditLogger) prune() {
+	if a.db == nil || a.db.DB() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cutoff := time.Now().UTC().Add(-auditRetention)
+	if _, err := a.db.Query(ctx, "DELETE auth_audit WHERE at < $cutoff RETURN NONE;", map[string]any{"cutoff": cutoff}); err != nil {
+		rilllog.Logger().Warn("audit: prune failed", "error", err)
+	}
+}
+
 func (a *auditLogger) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		aw := &auditWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(aw, r)
+
+		if unauditedPath(r.URL.Path) {
+			return
+		}
 
 		// Snapshot everything before pushing to queue —
 		// r.Context() is cancelled when ServeHTTP returns.
