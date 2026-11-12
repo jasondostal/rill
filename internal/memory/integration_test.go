@@ -301,7 +301,7 @@ func TestEditHandNotes_AppendThenReplace(t *testing.T) {
 	if err := s.EditHandNotes(ctx, "Widget", EntityTool, "Second line.", NotesAppend, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	ent, err := s.fetchEntity(ctx, "tool:pi")
+	ent, err := s.fetchEntity(ctx, "tool:widget")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestEditHandNotes_AppendThenReplace(t *testing.T) {
 	if err := s.EditHandNotes(ctx, "Widget", EntityTool, "Replaced.", NotesReplace, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	ent, _ = s.fetchEntity(ctx, "tool:pi")
+	ent, _ = s.fetchEntity(ctx, "tool:widget")
 	if strings.Contains(ent.HandNotes, "First line.") || ent.HandNotes != "Replaced." {
 		t.Errorf("replace didn't overwrite: hand_notes=%q", ent.HandNotes)
 	}
@@ -1003,8 +1003,12 @@ func TestOrient_RendersOpenLoops(t *testing.T) {
 	if !strings.Contains(got.Rendered, "(opened ") {
 		t.Errorf("expected an (opened YYYY-MM-DD) marker, got:\n%s", got.Rendered)
 	}
-	if strings.Contains(got.Rendered, "Not a loop, just a fact") {
-		t.Errorf("closed memory should not appear in Open loops, got:\n%s", got.Rendered)
+	// Scope the check to the Open loops section: the same memory legitimately
+	// appears under Recent memories.
+	loops := got.Rendered[strings.Index(got.Rendered, "## Open loops"):]
+	loops = loops[:strings.Index(loops, "## Map")]
+	if strings.Contains(loops, "Not a loop, just a fact") {
+		t.Errorf("closed memory should not appear in Open loops, got:\n%s", loops)
 	}
 	_ = closedRes
 }

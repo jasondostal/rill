@@ -18,6 +18,7 @@ type ListMemoriesQuery struct {
 	Author  string    `json:"author,omitempty"`  // optional filter
 	Limit   int       `json:"limit,omitempty"`   // default 50
 	Before  time.Time `json:"before,omitempty"`  // cursor — return memories created strictly before this
+	Open    *bool     `json:"open,omitempty"`    // nil = no filter; true = only open loops; false = only non-open
 }
 
 // MemoryRow is the projection used in the time-ordered browse list.
@@ -63,6 +64,14 @@ func (s *Store) ListMemories(ctx context.Context, q ListMemoriesQuery) ([]Memory
 	}
 	if !q.Before.IsZero() {
 		filters = append(filters, fmt.Sprintf("created_at < %s", EscapeDatetime(q.Before)))
+	}
+	if q.Open != nil {
+		// Unmigrated rows carry open = NONE, so "not open" is != true, not = false.
+		if *q.Open {
+			filters = append(filters, "open = true")
+		} else {
+			filters = append(filters, "open != true")
+		}
 	}
 
 	stmt := fmt.Sprintf(`SELECT

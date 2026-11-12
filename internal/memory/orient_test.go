@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -96,93 +97,169 @@ func TestCallerKeyFromContext(t *testing.T) {
 	}
 }
 
-func TestRenderOrientMapBody(t *testing.T) {
-	data := orientMapData{
-		DormantProjects: []mapProjectRow{
-			{Name: "scorch-rs", Summary: "DOS Scorched Earth clone. Roadmap in PARITY.md."},
-			{Name: "bolo-tui", DerivedCard: "## Facts\n- Faithful Bolo TUI remake in Rust/ratatui _(claude, 2026-06-01)_\n"},
-			{Name: "no-hook-project"},
-		},
-		DocTotal:  3,
-		DocSample: []docTitleRow{{Title: "Foundry lab writeup", DocType: "writeup"}},
-		EntityCounts: map[string]int{
-			"person": 2, "project": 3, "tool": 5,
-		},
-		TopEntities: []mapEntityRow{
-			{Name: "rill", Type: "project", MentionCount: 40},
-			{Name: "Jason", Type: "person", MentionCount: 30},
-		},
+// bigOrientData builds a graph far larger than any real one: every list the
+// global render shows is hundreds of rows of long text.
+func bigOrientData() orientData {
+	gen := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	long := strings.Repeat("A long sentence that keeps going and going with plenty of detail. ", 12)
+	d := orientData{Generated: gen, RecencyDays: 30, DocTotal: 500,
+		EntityCounts: map[string]int{"person": 400, "project": 600, "tool": 3000}}
+	card := "## Identity\n"
+	for i := 0; i < 40; i++ {
+		card += fmt.Sprintf("- identity line %d %s _(claude, 2026-06-01)_\n", i, long)
 	}
-
-	got := renderOrientMapBody(data)
-
-	if !strings.HasPrefix(got, "## Map\n\n") {
-		t.Fatalf("expected Map section header first, got:\n%s", got)
+	card += "\n## Active edges\n"
+	for i := 0; i < 900; i++ {
+		card += fmt.Sprintf("- uses → **tool-%d** _(tool)_\n", i)
 	}
+	card += "\n## Preferences\n- _(positive)_ **duck hunting**\n- _(negative)_ **cute example content**\n"
+	card += "\n## Facts\n"
+	for i := 0; i < 200; i++ {
+		card += fmt.Sprintf("- fact %d %s _(claude, 2026-06-01)_\n", i, long)
+	}
+	d.Owner = &promotedEntity{ID: "person:owner", Name: "Owner Person", Aliases: []string{"Owner Person", "Owner"}, DerivedCard: card}
+	for i := 0; i < 60; i++ {
+		d.Rules = append(d.Rules, ruleRow{Content: fmt.Sprintf("Rule %d headline. %s", i, long)})
+	}
+	for i := 0; i < 80; i++ {
+		d.Pinned = append(d.Pinned, pinnedRow{Name: fmt.Sprintf("pinned-%d", i), Type: "tool", Hook: "a pinned thing"})
+	}
+	for i := 0; i < 600; i++ {
+		d.Projects = append(d.Projects, orientProject{
+			Name: fmt.Sprintf("project-number-%d", i), Summary: long,
+			LastSeen: gen.AddDate(0, 0, -i/10)})
+	}
+	for i := 0; i < 20; i++ {
+		d.Recent = append(d.Recent, recentMem{Summary: long, Kind: "fact", Author: "claude", CreatedAt: "2026-11-10T00:00:00Z"})
+	}
+	for i := 0; i < 100; i++ {
+		d.Loops = append(d.Loops, openLoopRow{Summary: fmt.Sprintf("loop %d %s", i, long), Project: "rill", OpenedAt: "2026-11-01T00:00:00Z"})
+	}
+	return d
+}
 
-	// Dormant projects render by name, with a hook derived from summary (first
-	// sentence) or derived_card (first Facts line), and bare when neither exists.
-	for _, want := range []string{
-		"- scorch-rs — DOS Scorched Earth clone.",
-		"- bolo-tui — Faithful Bolo TUI remake in Rust/ratatui",
-		"- no-hook-project\n",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("expected dormant-project line %q missing from:\n%s", want, got)
+// The regression this guards: global orient grew with the graph until it
+// overflowed client tool-output limits. No graph size may exceed the budget.
+func TestFitOrientBudget_HoldsRegardlessOfGraphSize(t *testing.T) {
+	d := bigOrientData()
+	lim := orientLimits{RuleChars: 0, CardChars: 0, MemChars: 0, IdentityLines: 6,
+		Pinned: 12, ActiveProjects: 10, Recent: 10, Loops: 10, OtherProjectChars: 1500}
+	for _, budget := range []int{10000, 6000, 3000} {
+		got := fitOrientBudget(d, lim, budget)
+		if n := len([]rune(got)); n > budget {
+			t.Errorf("budget %d: rendered %d chars", budget, n)
+		}
+		if !strings.HasPrefix(got, "# orient — global\n_generated ") {
+			t.Errorf("budget %d: header shape spliceDelta relies on is gone", budget)
 		}
 	}
-
-	// Documents: total count always shown, sample titles + doc_type, overflow noted.
-	if !strings.Contains(got, "**Documents:** 3") {
-		t.Errorf("expected document total count, got:\n%s", got)
+	// At the default budget every section still gets a seat.
+	got := fitOrientBudget(d, lim, 10000)
+	for _, want := range []string{"## Rules", "## Identity", "## Pinned", "## Active projects",
+		"## Recent memories", "## Open loops", "## Map"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected section %q at the default budget, got:\n%s", want, got)
+		}
 	}
-	if !strings.Contains(got, "- Foundry lab writeup (writeup)") {
-		t.Errorf("expected document title line, got:\n%s", got)
-	}
-	if !strings.Contains(got, "_...and 2 more_") {
-		t.Errorf("expected overflow note (3 total - 1 sampled = 2), got:\n%s", got)
-	}
-
-	// Entities: counts-by-type line, then top-mentioned names.
-	if !strings.Contains(got, "person: 2") || !strings.Contains(got, "project: 3") || !strings.Contains(got, "tool: 5") {
-		t.Errorf("expected entity type counts, got:\n%s", got)
-	}
-	if !strings.Contains(got, "Top: rill (project), Jason (person)") {
-		t.Errorf("expected top-entities line, got:\n%s", got)
-	}
-
-	// Closing pointer line, always last.
-	if !strings.Contains(got, "_pull: get_entity · doc_get · recall · orient(project=…)_") {
-		t.Errorf("expected closing pointer line, got:\n%s", got)
+	// Budget 0 disables fitting entirely.
+	if unbounded := fitOrientBudget(d, lim, 0); len(unbounded) <= 10000 {
+		t.Errorf("budget 0 should not constrain the render, got %d chars", len(unbounded))
 	}
 }
 
-func TestRenderOrientMapBody_EmptyIsStillWellFormed(t *testing.T) {
-	got := renderOrientMapBody(orientMapData{EntityCounts: map[string]int{}})
-	if !strings.Contains(got, "**Other projects (0):**") {
-		t.Errorf("expected zero-count header even when empty, got:\n%s", got)
+func TestRenderGlobalOrient_ShowsTopOfEachListAndCountsTheRest(t *testing.T) {
+	d := bigOrientData()
+	lim := orientLimits{RuleChars: 60, CardChars: 80, MemChars: 80, IdentityLines: 2,
+		Pinned: 3, ActiveProjects: 4, Recent: 5, Loops: 5, OtherProjectChars: 60}
+	got := renderGlobalOrient(d, lim)
+
+	for _, want := range []string{
+		"_headlines only — list_memories(kind=rule) for full text_",
+		"### Owner Person _(Owner)_",
+		"**Prefers:** duck hunting",
+		"**Avoids:** cute example content",
+		"38 more identity lines, 900 active edges, 200 facts → get_entity(\"Owner Person\")",
+		"_+77 more pinned",
+		"- project-number-0 — A long sentence",
+		"_596 other projects: project-number-4, project-number-5, project-number-6, +593 more",
+		"_+15 more → list_memories_",
+		"## Open loops (100, newest first)",
+		"_+95 older → list_memories(open=true)",
+		"Entities: person 400, project 600, tool 3000",
+		"Documents: 500",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q in:\n%s", want, got)
+		}
 	}
-	if !strings.Contains(got, "**Documents:** 0") {
-		t.Errorf("expected zero document count, got:\n%s", got)
+	if strings.Contains(got, "tool-5") || strings.Contains(got, "fact 3") {
+		t.Errorf("owner edges and facts must not render into orient, got:\n%s", got)
 	}
-	if !strings.Contains(got, "_pull: get_entity · doc_get · recall · orient(project=…)_") {
-		t.Errorf("expected closing pointer line even when empty, got:\n%s", got)
+	if n := strings.Count(got, "- identity line"); n != 2 {
+		t.Errorf("expected 2 identity lines, got %d", n)
 	}
 }
 
-func TestMapHook(t *testing.T) {
-	if got := mapHook("Short summary.", ""); got != "Short summary." {
+func TestWriteProjects_PinnedFirstThenRecentAndDormantByNameOnly(t *testing.T) {
+	gen := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	d := orientData{Generated: gen, RecencyDays: 30, Projects: []orientProject{
+		{Name: "fresh", Summary: "Touched yesterday.", LastSeen: gen.AddDate(0, 0, -1)},
+		{Name: "stale", Summary: "Untouched for months.", LastSeen: gen.AddDate(0, -6, 0)},
+		{Name: "pinned-old", Summary: "Old but pinned.", LastSeen: gen.AddDate(-1, 0, 0), Promoted: true},
+	}}
+	var b strings.Builder
+	writeProjects(&b, d, orientLimits{ActiveProjects: 10, OtherProjectChars: 100})
+	want := "## Active projects\n- pinned-old — Old but pinned.\n- fresh — Touched yesterday.\n" +
+		"_1 other projects: stale → orient(project=…) or get_entity_\n\n"
+	if b.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+func TestWriteRules_FullTextHasNoHeadlineFooter(t *testing.T) {
+	var b strings.Builder
+	writeRules(&b, []ruleRow{{Content: "Short rule."}}, 180)
+	if b.String() != "## Rules\n- Short rule.\n\n" {
+		t.Errorf("unexpected render: %q", b.String())
+	}
+}
+
+func TestRenderDeltaSection_CapsLongLists(t *testing.T) {
+	d := &orientDelta{DaysAgo: 30, NewMemoryTotal: 40}
+	for i := 0; i < 15; i++ {
+		d.NewMemories = append(d.NewMemories, recentMem{Summary: "m", Kind: "fact", Author: "a", CreatedAt: "2026-11-10T00:00:00Z"})
+	}
+	for i := 0; i < 50; i++ {
+		d.TouchedEntities = append(d.TouchedEntities, deltaEntityRow{Name: fmt.Sprintf("e%d", i), Type: "tool"})
+		d.EdgesOpened = append(d.EdgesOpened, deltaEdgeRow{Predicate: "uses", Subject: "a", Object: fmt.Sprintf("o%d", i)})
+	}
+	got := renderDeltaSection(d)
+	for _, want := range []string{"_+32 more → list_memories_", "+30 more", "**Edges opened:** 50", "_+42 more_"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "o9") {
+		t.Errorf("edge lines past the cap should not render, got:\n%s", got)
+	}
+}
+
+func TestEntityHook(t *testing.T) {
+	if got := entityHook("", "Short summary."); got != "Short summary." {
 		t.Errorf("expected summary-derived hook, got %q", got)
 	}
-	if got := mapHook("First sentence. Second sentence.", ""); got != "First sentence." {
+	if got := entityHook("", "First sentence. Second sentence."); got != "First sentence." {
 		t.Errorf("expected only the first sentence, got %q", got)
 	}
-	card := "## Facts\n- has a Facts line _(claude, 2026-06-01)_\n"
-	if got := mapHook("", card); got != "has a Facts line" {
-		t.Errorf("expected Facts-line fallback with attribution stripped, got %q", got)
+	// A dot inside a domain or version is not a sentence end.
+	if got := entityHook("", "Static ducktyping.dev toy at v0.4.2 today. More."); got != "Static ducktyping.dev toy at v0.4.2 today." {
+		t.Errorf("expected dots inside tokens to be kept, got %q", got)
 	}
-	if got := mapHook("", ""); got != "" {
-		t.Errorf("expected empty hook when neither summary nor Facts line exist, got %q", got)
+	if got := entityHook("# Notes\n\n- Curated line. And more.\n", "Machine summary."); got != "Curated line." {
+		t.Errorf("expected hand_notes to win over summary, got %q", got)
+	}
+	if got := entityHook("", ""); got != "" {
+		t.Errorf("expected empty hook without notes or summary, got %q", got)
 	}
 }
 

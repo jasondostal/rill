@@ -66,17 +66,25 @@ var Registry = []Setting{
 		Editable: true, Hot: true,
 		Desc: "A project drops out of orient if its last edit is older than this. Edges stay valid — only visibility changes."},
 	{Key: "orient.mem_chars", Env: "RILL_ORIENT_MEM_CHARS", Group: "Orient & Memory",
-		Label: "Recent-memory headline length", Kind: KindInt, Default: "200", Min: intp(0), Max: intp(2000), Unit: "chars",
+		Label: "Recent-memory headline length", Kind: KindInt, Default: "160", Min: intp(0), Max: intp(2000), Unit: "chars",
 		Editable: true, Hot: true,
 		Desc: "Caps each recent-memory line in orient to keep it lean for small-context models. 0 = no truncation (full summaries)."},
 	{Key: "orient.card_chars", Env: "RILL_ORIENT_CARD_CHARS", Group: "Orient & Memory",
 		Label: "Entity-card line length", Kind: KindInt, Default: "280", Min: intp(0), Max: intp(2000), Unit: "chars",
 		Editable: true, Hot: true,
-		Desc: "Caps each Identity/Facts/Decisions line when an entity card renders into orient. 0 = no truncation. get_entity always shows full text."},
+		Desc: "Caps each Identity line of the owner card in orient. 0 = no truncation. get_entity always shows full text."},
+	{Key: "orient.rule_chars", Env: "RILL_ORIENT_RULE_CHARS", Group: "Orient & Memory",
+		Label: "Rule headline length", Kind: KindInt, Default: "180", Min: intp(0), Max: intp(2000), Unit: "chars",
+		Editable: true, Hot: true,
+		Desc: "Caps each rule in orient to a headline; the full rule stays one list_memories(kind=rule) away. 0 = full rule text."},
+	{Key: "orient.budget_chars", Env: "RILL_ORIENT_BUDGET_CHARS", Group: "Orient & Memory",
+		Label: "Global orient size budget", Kind: KindInt, Default: "10000", Min: intp(0), Max: intp(200000), Unit: "chars",
+		Editable: true, Hot: true,
+		Desc: "Hard ceiling on the global orient body. Sections shrink (fewer lines, shorter headlines) until it fits. 0 = no budget."},
 	{Key: "orient.owner_entity", Env: "RILL_OWNER_ENTITY", Group: "Orient & Memory",
 		Label: "Owner entity", Kind: KindString, Default: "", OptionsSource: "entity:person",
 		Editable: true, Hot: true,
-		Desc: "The 'you' entity — pinned first in orient's Identity section. Pick a person."},
+		Desc: "The 'you' entity — the one card orient renders in its Identity section. Pick a person."},
 
 	// ---- MCP (editable, restart) ----
 	{Key: "mcp.compact_tools", Env: "RILL_COMPACT_TOOLS", Group: "MCP",
@@ -306,6 +314,13 @@ func (s *Service) OrientMemChars() int { return s.intVal("orient.mem_chars") }
 // OrientCardChars caps Identity/Facts/Decisions line length when an entity card
 // renders into orient (<=0 disables). get_entity always returns the full card.
 func (s *Service) OrientCardChars() int { return s.intVal("orient.card_chars") }
+
+// OrientRuleChars caps each rule headline in orient (<=0 = full rule text).
+func (s *Service) OrientRuleChars() int { return s.intVal("orient.rule_chars") }
+
+// OrientBudgetChars is the hard size ceiling for the global orient body
+// (<=0 disables). The render tightens its per-section caps until it fits.
+func (s *Service) OrientBudgetChars() int { return s.intVal("orient.budget_chars") }
 
 // OwnerEntity is the record id pinned first in orient's Identity section ("").
 func (s *Service) OwnerEntity() string { return strings.TrimSpace(s.str("orient.owner_entity")) }

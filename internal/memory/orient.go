@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jasondostal/rill/internal/auth"
 	"github.com/jasondostal/rill/internal/settings"
@@ -387,6 +388,32 @@ func (s *Store) fetchOrientDelta(ctx context.Context, project string, since time
 // renderDeltaSection renders the "## Since last orient" section body from a
 // computed orientDelta. Deterministic string-builder render, same idiom as
 // the rest of this file.
+// Display caps for the delta. The delta is computed per caller and spliced in
+// outside the cached body, so it needs its own bounds: a caller returning after
+// weeks away would otherwise get hundreds of edge lines.
+const (
+	deltaMemoryLines = 8
+	deltaEntityNames = 20
+	deltaEdgeLines   = 8
+)
+
+// writeDeltaEdges renders one opened/closed edge block, capped at
+// deltaEdgeLines with a count of the remainder.
+func writeDeltaEdges(b *strings.Builder, label string, edges []deltaEdgeRow) {
+	if len(edges) == 0 {
+		return
+	}
+	b.WriteString(fmt.Sprintf("**%s:** %d\n", label, len(edges)))
+	for i, e := range edges {
+		if i >= deltaEdgeLines {
+			b.WriteString(fmt.Sprintf("_+%d more_\n", len(edges)-i))
+			break
+		}
+		b.WriteString(fmt.Sprintf("- %s: **%s** → **%s**\n", e.Predicate, e.Subject, e.Object))
+	}
+	b.WriteString("\n")
+}
+
 func renderDeltaSection(d *orientDelta) string {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("## Since last orient (%dd ago)\n\n", d.DaysAgo))
@@ -414,37 +441,32 @@ func renderDeltaSection(d *orientDelta) string {
 		}
 		b.WriteString("\n")
 		memMax := orientMemChars()
-		for _, m := range d.NewMemories {
+		for i, m := range d.NewMemories {
+			if i >= deltaMemoryLines {
+				b.WriteString(fmt.Sprintf("_+%d more → list_memories_\n", d.NewMemoryTotal-i))
+				break
+			}
 			b.WriteString(fmt.Sprintf("- _%s_ [%s, by %s] %s\n",
-				m.CreatedAt[:10], m.Kind, m.Author, truncateForOrient(m.Summary, memMax)))
+				datePart(m.CreatedAt), m.Kind, m.Author, truncateForOrient(m.Summary, memMax)))
 		}
 		b.WriteString("\n")
 	}
 
 	if len(d.TouchedEntities) > 0 {
 		b.WriteString(fmt.Sprintf("**Entities touched:** %d\n", len(d.TouchedEntities)))
-		parts := make([]string, 0, len(d.TouchedEntities))
-		for _, e := range d.TouchedEntities {
+		parts := make([]string, 0, deltaEntityNames+1)
+		for i, e := range d.TouchedEntities {
+			if i >= deltaEntityNames {
+				parts = append(parts, fmt.Sprintf("+%d more", len(d.TouchedEntities)-i))
+				break
+			}
 			parts = append(parts, fmt.Sprintf("%s (%s)", e.Name, e.Type))
 		}
 		b.WriteString("- " + strings.Join(parts, ", ") + "\n\n")
 	}
 
-	if len(d.EdgesOpened) > 0 {
-		b.WriteString(fmt.Sprintf("**Edges opened:** %d\n", len(d.EdgesOpened)))
-		for _, e := range d.EdgesOpened {
-			b.WriteString(fmt.Sprintf("- %s: **%s** → **%s**\n", e.Predicate, e.Subject, e.Object))
-		}
-		b.WriteString("\n")
-	}
-
-	if len(d.EdgesClosed) > 0 {
-		b.WriteString(fmt.Sprintf("**Edges closed:** %d\n", len(d.EdgesClosed)))
-		for _, e := range d.EdgesClosed {
-			b.WriteString(fmt.Sprintf("- %s: **%s** → **%s**\n", e.Predicate, e.Subject, e.Object))
-		}
-		b.WriteString("\n")
-	}
+	writeDeltaEdges(&b, "Edges opened", d.EdgesOpened)
+	writeDeltaEdges(&b, "Edges closed", d.EdgesClosed)
 
 	if d.NewRuleCount > 0 {
 		b.WriteString(fmt.Sprintf("**New rules:** %d\n\n", d.NewRuleCount))
@@ -466,168 +488,498 @@ func (s *Store) renderOrient(ctx context.Context, project string) (string, error
 		return s.renderFocusOrient(ctx, project)
 	}
 
+	d := s.fetchOrientData(ctx)
+	return fitOrientBudget(d, defaultOrientLimits(), settings.Get().OrientBudgetChars()), nil
+}
+
+// ============================================================
+// Lean global orient
+// ============================================================
+//
+// Design rule: orient is a BOOT BLOB, not a dump of the graph. Every section
+// is capped by COUNT as well as line length, and the whole render is held to a
+// total character budget (orient.budget_chars). Anything that grows with the
+// graph is shown as "top N + a count + the tool that returns the rest". The
+// previous render capped only line length, so it grew with the graph until it
+// overflowed client tool-output limits (58K chars at 650 entities).
+
+// orientLimits are the per-section caps for one render pass. fitOrientBudget
+// tightens them progressively when a render exceeds the total budget.
+type orientLimits struct {
+	RuleChars         int // per-rule headline cap (<= 0 = full text)
+	CardChars         int // owner Identity line cap
+	MemChars          int // recent-memory / open-loop line cap
+	IdentityLines     int // owner Identity bullets shown
+	Pinned            int // promoted (non-owner, non-project) entities shown
+	ActiveProjects    int // recently-touched projects shown with a hook
+	Recent            int // recent memories shown
+	Loops             int // open loops shown (newest first)
+	OtherProjectChars int // char budget for the names-only "other projects" line
+}
+
+func defaultOrientLimits() orientLimits {
+	return orientLimits{
+		RuleChars:         settings.Get().OrientRuleChars(),
+		CardChars:         orientCardChars(),
+		MemChars:          orientMemChars(),
+		IdentityLines:     6,
+		Pinned:            12,
+		ActiveProjects:    10,
+		Recent:            10,
+		Loops:             10,
+		OtherProjectChars: 1500,
+	}
+}
+
+// orientProject is one project row for the Active/Other projects listing.
+type orientProject struct {
+	Name      string    `json:"name"`
+	Summary   string    `json:"summary"`
+	HandNotes string    `json:"hand_notes"`
+	LastSeen  time.Time `json:"last_seen"`
+	Promoted  bool      `json:"promoted"`
+}
+
+type pinnedRow struct {
+	Name, Type, Hook string
+}
+
+// orientData is everything the global render needs, pre-fetched, so the render
+// itself (renderGlobalOrient) is pure and unit-testable without a database.
+type orientData struct {
+	Generated    time.Time
+	Rules        []ruleRow
+	Owner        *promotedEntity
+	Pinned       []pinnedRow
+	Projects     []orientProject // all non-merged projects, most recently seen first
+	RecencyDays  int
+	Recent       []recentMem
+	Loops        []openLoopRow // newest first
+	DocTotal     int
+	EntityCounts map[string]int
+}
+
+// fetchOrientData gathers the global render's inputs. Every sub-fetch
+// soft-fails independently: a broken table renders as an empty section rather
+// than failing the whole orient call.
+func (s *Store) fetchOrientData(ctx context.Context) orientData {
+	d := orientData{Generated: now(), RecencyDays: orientRecencyDays(), EntityCounts: map[string]int{}}
+	d.Rules, _ = s.fetchActiveRules(ctx, "")
+
+	// The Identity card is the configured owner. With no owner configured (a
+	// fresh install), the most-mentioned promoted person stands in, so orient
+	// still says who it is for.
+	owner := settings.Get().OwnerEntity()
+	if owner != "" {
+		d.Owner, _ = s.fetchEntityByID(ctx, owner)
+	}
+	// Pinned = promoted entities other than the owner. Promoted projects are
+	// not listed here: they pin to the top of Active projects instead.
+	for _, t := range ValidEntityTypes {
+		if t == EntityProject {
+			continue
+		}
+		rows, _ := s.fetchPromoted(ctx, string(t))
+		for i, e := range rows {
+			if d.Owner == nil && owner == "" && t == EntityPerson {
+				d.Owner = &rows[i]
+				owner = e.ID
+			}
+			if e.ID == owner {
+				continue
+			}
+			d.Pinned = append(d.Pinned, pinnedRow{Name: e.Name, Type: string(t), Hook: entityHook(e.HandNotes, e.Summary)})
+		}
+	}
+
+	d.Projects, _ = s.fetchOrientProjects(ctx)
+	d.Recent, _ = s.fetchRecentMemories(ctx, 14, "")
+	d.Loops, _ = s.fetchOpenLoops(ctx, "")
+	// fetchOpenLoops returns oldest first (Focus mode's order); the global
+	// render shows the newest, so reverse.
+	for i, j := 0, len(d.Loops)-1; i < j; i, j = i+1, j-1 {
+		d.Loops[i], d.Loops[j] = d.Loops[j], d.Loops[i]
+	}
+
+	if counts, err := s.countTables(ctx, []string{"document"}, "is_active != false"); err == nil {
+		d.DocTotal = counts["document"]
+	}
+	entTables := make([]string, len(ValidEntityTypes))
+	for i, t := range ValidEntityTypes {
+		entTables[i] = string(t)
+	}
+	if counts, err := s.countTables(ctx, entTables, "merged_into IS NONE"); err == nil {
+		d.EntityCounts = counts
+	}
+	return d
+}
+
+// orientProjectLimit is a backstop on the project fetch, not a display cap —
+// display is bounded by orientLimits.
+const orientProjectLimit = 1000
+
+// fetchOrientProjects returns every non-merged project, most recently seen
+// first. last_seen must be projected — SurrealDB rejects ORDER BY on
+// non-projected fields.
+func (s *Store) fetchOrientProjects(ctx context.Context) ([]orientProject, error) {
+	stmt := fmt.Sprintf(`SELECT name, summary, hand_notes, last_seen, promoted FROM project
+		WHERE merged_into IS NONE ORDER BY last_seen DESC LIMIT %d;`, orientProjectLimit)
+	res, err := s.db.SQL(ctx, stmt, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(res) == 0 || len(res[0].Result) == 0 {
+		return nil, nil
+	}
+	var rows []orientProject
+	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// fitOrientBudget renders d under lim and, if the result exceeds budget
+// characters, tightens the limits and re-renders until it fits. budget <= 0
+// disables the budget. The floors keep every section present; if the floors
+// still overflow (e.g. enormous hand_notes), the render is cut at the budget
+// with a visible marker rather than silently returned oversized.
+func fitOrientBudget(d orientData, lim orientLimits, budget int) string {
+	out := renderGlobalOrient(d, lim)
+	if budget <= 0 {
+		return out
+	}
+	shrink := func(n *int, floor int) bool {
+		v := *n * 3 / 4
+		if v < floor {
+			v = floor
+		}
+		changed := v != *n
+		*n = v
+		return changed
+	}
+	// Cheapest cuts first: the names-only project line, then how many rows
+	// each list shows, and only then how much of each line survives. One step
+	// is applied per pass, so the render lands just under the budget instead
+	// of far below it.
+	if lim.MemChars <= 0 || lim.MemChars > 200 {
+		lim.MemChars = 200
+	}
+	if lim.CardChars <= 0 || lim.CardChars > 200 {
+		lim.CardChars = 200
+	}
+	steps := []func() bool{
+		func() bool { return shrink(&lim.OtherProjectChars, 300) },
+		func() bool { return shrink(&lim.OtherProjectChars, 300) },
+		func() bool { return shrink(&lim.Pinned, 4) },
+		func() bool { return shrink(&lim.MemChars, 120) },
+		func() bool { return shrink(&lim.CardChars, 120) },
+		func() bool { return shrink(&lim.Loops, 5) },
+		func() bool { return shrink(&lim.Recent, 5) },
+		func() bool { return shrink(&lim.ActiveProjects, 5) },
+		func() bool {
+			if lim.RuleChars <= 0 || lim.RuleChars > 200 {
+				lim.RuleChars = 200
+				return true
+			}
+			return shrink(&lim.RuleChars, 100)
+		},
+		func() bool { return shrink(&lim.OtherProjectChars, 0) },
+		func() bool { return shrink(&lim.IdentityLines, 2) },
+	}
+	for pass := 0; pass < 6 && utf8.RuneCountInString(out) > budget; pass++ {
+		progressed := false
+		for _, step := range steps {
+			if utf8.RuneCountInString(out) <= budget {
+				break
+			}
+			if step() {
+				progressed = true
+				out = renderGlobalOrient(d, lim)
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+	if r := []rune(out); len(r) > budget {
+		const marker = "\n\n_…orient cut at orient.budget_chars; use recall / get_entity for the rest_\n"
+		keep := budget - utf8.RuneCountInString(marker)
+		if keep < 0 {
+			keep = 0
+		}
+		out = string(r[:keep]) + marker
+	}
+	return out
+}
+
+// renderGlobalOrient is the pure template for the global orient body. The
+// header keeps the "# orient — ...\n_generated ..._\n\n" shape spliceDelta
+// depends on for its insertion point.
+func renderGlobalOrient(d orientData, lim orientLimits) string {
 	var b strings.Builder
 	b.WriteString("# orient — global\n")
-	b.WriteString(fmt.Sprintf("_generated %s_\n\n", now().Format(time.RFC3339)))
+	b.WriteString(fmt.Sprintf("_generated %s_\n\n", d.Generated.Format(time.RFC3339)))
 
-	// Rules
-	rules, _ := s.fetchActiveRules(ctx, project)
-	if len(rules) > 0 {
-		b.WriteString("## Rules\n")
-		for _, r := range rules {
-			b.WriteString(fmt.Sprintf("- %s\n", oneLiner(r.Content)))
-		}
-		b.WriteString("\n")
-	}
+	writeRules(&b, d.Rules, lim.RuleChars)
 
-	// Identity — promoted persons, owner-first when RILL_OWNER_ENTITY is set
-	persons, _ := s.fetchPromoted(ctx, "person")
-	if len(persons) > 0 {
+	if d.Owner != nil {
 		b.WriteString("## Identity\n")
-		sort.SliceStable(persons, func(i, j int) bool {
-			return persons[i].selfishness() > persons[j].selfishness()
-		})
-		for _, p := range persons {
-			renderEntitySection(&b, p)
-		}
-		b.WriteString("\n")
+		writeOwnerCard(&b, *d.Owner, lim.CardChars, lim.IdentityLines)
 	}
 
-	// Active projects
-	projects, _ := s.fetchPromoted(ctx, "project")
-	if len(projects) > 0 {
-		b.WriteString("## Active projects\n")
-		// If we have a project scope, that project floats to top
-		sort.SliceStable(projects, func(i, j int) bool {
-			if project != "" {
-				if projects[i].Name == project {
-					return true
-				}
-				if projects[j].Name == project {
-					return false
-				}
+	if len(d.Pinned) > 0 && lim.Pinned > 0 {
+		b.WriteString("## Pinned\n")
+		for i, p := range d.Pinned {
+			if i >= lim.Pinned {
+				b.WriteString(fmt.Sprintf("_+%d more pinned → list_entities(promoted=true)_\n", len(d.Pinned)-i))
+				break
 			}
-			return projects[i].LastSeen.After(projects[j].LastSeen)
-		})
-		for _, p := range projects {
-			renderEntitySection(&b, p)
+			b.WriteString(fmt.Sprintf("- %s (%s)%s\n", p.Name, p.Type, hookSuffix(p.Hook)))
 		}
 		b.WriteString("\n")
 	}
 
-	// Active topics (concepts)
-	concepts, _ := s.fetchPromoted(ctx, "concept")
-	if len(concepts) > 0 {
-		b.WriteString("## Active topics\n")
-		for _, c := range concepts {
-			renderEntitySection(&b, c)
-		}
-		b.WriteString("\n")
-	}
+	writeProjects(&b, d, lim)
 
-	// Active tools
-	tools, _ := s.fetchPromoted(ctx, "tool")
-	if len(tools) > 0 {
-		b.WriteString("## Active tools\n")
-		for _, t := range tools {
-			renderEntitySection(&b, t)
-		}
-		b.WriteString("\n")
-	}
-
-	// Active organizations
-	orgs, _ := s.fetchPromoted(ctx, "organization")
-	if len(orgs) > 0 {
-		b.WriteString("## Active organizations\n")
-		for _, o := range orgs {
-			renderEntitySection(&b, o)
-		}
-		b.WriteString("\n")
-	}
-
-	// Active places
-	places, _ := s.fetchPromoted(ctx, "place")
-	if len(places) > 0 {
-		b.WriteString("## Active places\n")
-		for _, p := range places {
-			renderEntitySection(&b, p)
-		}
-		b.WriteString("\n")
-	}
-
-	// The owner's own prefers/relationship edges already render inside their
-	// Identity card (Preferences + Active edges sections), so the global
-	// preference/relationship rollups below exclude owner-subject edges to avoid
-	// restating them. Non-owner edges (e.g. a spouse's job, a project's deps)
-	// still surface — those are additive, not duplicates.
-	owner := settings.Get().OwnerEntity()
-
-	// Active preferences (active prefers edges)
-	prefs, _ := s.fetchActivePreferences(ctx, owner)
-	if len(prefs) > 0 {
-		b.WriteString("## Active preferences\n")
-		for _, p := range prefs {
-			b.WriteString(fmt.Sprintf("- **%s** %s _(%s)_\n", p.Subject, p.Object, p.Valence))
-		}
-		b.WriteString("\n")
-	}
-
-	// Active relationships (works_at, works_on, uses, depends_on — active edges)
-	rels, _ := s.fetchActiveRelationships(ctx, owner)
-	if len(rels) > 0 {
-		b.WriteString("## Active relationships\n")
-		for _, r := range rels {
-			extra := ""
-			if r.Role != "" {
-				extra = fmt.Sprintf(" (%s)", r.Role)
+	if len(d.Recent) > 0 {
+		b.WriteString("## Recent memories (last 14 days)\n")
+		for i, m := range d.Recent {
+			if i >= lim.Recent {
+				b.WriteString(fmt.Sprintf("_+%d more → list_memories_\n", len(d.Recent)-i))
+				break
 			}
-			b.WriteString(fmt.Sprintf("- **%s** %s **%s**%s\n", r.Subject, r.Predicate, r.Object, extra))
-		}
-		b.WriteString("\n")
-	}
-
-	// Recent intentional memories (last 14 days)
-	recent, _ := s.fetchRecentMemories(ctx, 14, project)
-	if len(recent) > 0 {
-		b.WriteString("## Recent intentional memories (last 14 days)\n")
-		memMax := orientMemChars()
-		for _, m := range recent {
 			b.WriteString(fmt.Sprintf("- _%s_ [%s, by %s] %s\n",
-				m.CreatedAt[:10], m.Kind, m.Author, truncateForOrient(m.Summary, memMax)))
+				datePart(m.CreatedAt), m.Kind, m.Author, truncateForOrient(m.Summary, lim.MemChars)))
 		}
 		b.WriteString("\n")
 	}
 
-	// Open loops — every is_active memory flagged open, regardless of age.
-	loops, _ := s.fetchOpenLoops(ctx, project)
-	if len(loops) > 0 {
-		b.WriteString("## Open loops\n")
-		memMax := orientMemChars()
-		for _, l := range loops {
+	if len(d.Loops) > 0 {
+		b.WriteString(fmt.Sprintf("## Open loops (%d, newest first)\n", len(d.Loops)))
+		for i, l := range d.Loops {
+			if i >= lim.Loops {
+				b.WriteString(fmt.Sprintf("_+%d older → list_memories(open=true); close finished ones with edit_memory(open=false)_\n", len(d.Loops)-i))
+				break
+			}
 			prefix := ""
 			if l.Project != "" {
 				prefix = fmt.Sprintf("[%s] ", l.Project)
 			}
 			opened := l.OpenedAt
 			if len(opened) < 10 {
-				opened = l.CreatedAt // defensive fallback — opened_at should always be set alongside open=true
-			}
-			openedDate := opened
-			if len(opened) >= 10 {
-				openedDate = opened[:10]
+				opened = l.CreatedAt // defensive: opened_at should always be set alongside open=true
 			}
 			b.WriteString(fmt.Sprintf("- %s%s _(opened %s)_\n",
-				prefix, truncateForOrient(l.Summary, memMax), openedDate))
+				prefix, truncateForOrient(l.Summary, lim.MemChars), datePart(opened)))
 		}
 		b.WriteString("\n")
 	}
 
-	// Map — the FINAL section, always. The index of everything reachable but
-	// not rendered above (dormant projects, documents, entity counts). Global
-	// orient only; Focus mode gets a one-line pointer back to this instead.
-	b.WriteString(s.renderOrientMap(ctx))
+	// Map — counts and pointers only. Names worth knowing are in the sections
+	// above; everything else is one tool call away.
+	b.WriteString("## Map\n")
+	var typeParts []string
+	for _, t := range ValidEntityTypes {
+		typeParts = append(typeParts, fmt.Sprintf("%s %d", t, d.EntityCounts[string(t)]))
+	}
+	b.WriteString(fmt.Sprintf("Entities: %s · Documents: %d\n", strings.Join(typeParts, ", "), d.DocTotal))
+	b.WriteString("_pull: recall · get_entity · list_entities · list_memories · doc_list / doc_get · orient(project=…)_\n")
+	return b.String()
+}
 
-	return b.String(), nil
+// writeRules renders the Rules section. With max > 0 each rule is cut to a
+// headline; a footer says so, so a reader never mistakes a headline for the
+// whole rule.
+func writeRules(b *strings.Builder, rules []ruleRow, max int) {
+	if len(rules) == 0 {
+		return
+	}
+	b.WriteString("## Rules\n")
+	cut := false
+	for _, r := range rules {
+		full := oneLiner(r.Content)
+		line := truncateForOrient(full, max)
+		if line != full {
+			cut = true
+		}
+		b.WriteString(fmt.Sprintf("- %s\n", line))
+	}
+	if cut {
+		b.WriteString("_headlines only — list_memories(kind=rule) for full text_\n")
+	}
+	b.WriteString("\n")
+}
+
+// writeOwnerCard renders the owner's lean card: name, hand_notes (curated, so
+// never trimmed here), then leanCardForOrient's view of the derived card.
+func writeOwnerCard(b *strings.Builder, e promotedEntity, cardMax, identityLines int) {
+	header := e.Name
+	var alts []string
+	for _, a := range e.Aliases {
+		if !strings.EqualFold(a, e.Name) {
+			alts = append(alts, a)
+		}
+	}
+	if len(alts) > 0 {
+		header += " _(" + strings.Join(alts, ", ") + ")_"
+	}
+	b.WriteString(fmt.Sprintf("### %s\n", header))
+	if e.HandNotes != "" {
+		b.WriteString(strings.TrimRight(e.HandNotes, "\n") + "\n")
+	}
+	if lean := leanCardForOrient(e.DerivedCard, e.Name, cardMax, identityLines); lean != "" {
+		b.WriteString(lean)
+	} else if e.HandNotes == "" && e.Summary != "" {
+		b.WriteString(e.Summary + "\n")
+	}
+	b.WriteString("\n")
+}
+
+// leanCardForOrient reduces a derived_card to what a booting agent needs: the
+// first identityLines Identity bullets (each cut to max chars), preferences
+// folded into one Prefers / Avoids line, and a single line counting everything
+// else on the card (edges, facts, decisions) with the tool that returns it.
+// The stored card is untouched — get_entity still returns it in full.
+func leanCardForOrient(card, name string, max, identityLines int) string {
+	if card == "" {
+		return ""
+	}
+	var identity, likes, avoids []string
+	counts := map[string]int{}
+	var order []string
+	section := ""
+	for _, ln := range strings.Split(card, "\n") {
+		if h, ok := strings.CutPrefix(ln, "## "); ok {
+			section = strings.TrimSpace(h)
+			continue
+		}
+		if !strings.HasPrefix(ln, "- ") {
+			continue
+		}
+		body := strings.TrimPrefix(ln, "- ")
+		switch section {
+		case "Identity":
+			if len(identity) < identityLines {
+				// Drop the trailing " _(author, day)_" attribution: provenance
+				// is on the full card, and it is pure overhead at boot.
+				if j := strings.LastIndex(body, " _("); j >= 0 && strings.HasSuffix(body, ")_") {
+					body = body[:j]
+				}
+				identity = append(identity, truncateForOrient(body, max))
+				continue
+			}
+		case "Preferences":
+			pref := strings.Trim(strings.TrimSpace(body[strings.Index(body, ")_")+2:]), "* ")
+			if strings.HasPrefix(body, "_(negative)_") {
+				avoids = append(avoids, pref)
+			} else if strings.HasPrefix(body, "_(") {
+				likes = append(likes, pref)
+			} else {
+				likes = append(likes, strings.Trim(body, "* "))
+			}
+			continue
+		}
+		if counts[section] == 0 {
+			order = append(order, section)
+		}
+		counts[section]++
+	}
+
+	var b strings.Builder
+	for _, l := range identity {
+		b.WriteString("- " + l + "\n")
+	}
+	if len(likes) > 0 {
+		b.WriteString("**Prefers:** " + strings.Join(likes, ", ") + "\n")
+	}
+	if len(avoids) > 0 {
+		b.WriteString("**Avoids:** " + strings.Join(avoids, ", ") + "\n")
+	}
+	if len(order) > 0 {
+		var parts []string
+		for _, sec := range order {
+			label := strings.ToLower(sec)
+			if sec == "Identity" {
+				label = "more identity lines"
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", counts[sec], label))
+		}
+		b.WriteString(fmt.Sprintf("_card also holds %s → get_entity(%q)_\n", strings.Join(parts, ", "), name))
+	}
+	return b.String()
+}
+
+// writeProjects renders Active projects: promoted projects first (a pin), then
+// projects seen within the recency window, newest first, each with a one-line
+// hook; then every other project as names only inside a character budget.
+// Names are kept because a name is what makes a later recall possible.
+func writeProjects(b *strings.Builder, d orientData, lim orientLimits) {
+	if len(d.Projects) == 0 {
+		return
+	}
+	cutoff := d.Generated.AddDate(0, 0, -d.RecencyDays)
+	shown := map[string]bool{}
+	var active []orientProject
+	for _, p := range d.Projects {
+		if p.Promoted && len(active) < lim.ActiveProjects {
+			active = append(active, p)
+			shown[p.Name] = true
+		}
+	}
+	for _, p := range d.Projects {
+		if len(active) >= lim.ActiveProjects {
+			break
+		}
+		if !shown[p.Name] && p.LastSeen.After(cutoff) {
+			active = append(active, p)
+			shown[p.Name] = true
+		}
+	}
+
+	b.WriteString("## Active projects\n")
+	for _, p := range active {
+		b.WriteString(fmt.Sprintf("- %s%s\n", p.Name, hookSuffix(entityHook(p.HandNotes, p.Summary))))
+	}
+	rest := len(d.Projects) - len(active)
+	if rest > 0 {
+		var names []string
+		used := 0
+		for _, p := range d.Projects {
+			if shown[p.Name] {
+				continue
+			}
+			if used+len(p.Name)+2 > lim.OtherProjectChars {
+				break
+			}
+			names = append(names, p.Name)
+			used += len(p.Name) + 2
+		}
+		line := fmt.Sprintf("_%d other projects", rest)
+		if len(names) > 0 {
+			line += ": " + strings.Join(names, ", ")
+			if more := rest - len(names); more > 0 {
+				line += fmt.Sprintf(", +%d more", more)
+			}
+		}
+		b.WriteString(line + " → orient(project=…) or get_entity_\n")
+	}
+	b.WriteString("\n")
+}
+
+func hookSuffix(hook string) string {
+	if hook == "" {
+		return ""
+	}
+	return " — " + hook
+}
+
+// datePart returns the YYYY-MM-DD prefix of an RFC3339 timestamp, or the
+// string unchanged if it is shorter than that.
+func datePart(ts string) string {
+	if len(ts) >= 10 {
+		return ts[:10]
+	}
+	return ts
 }
 
 // ============================================================
@@ -650,22 +1002,17 @@ func (s *Store) renderFocusOrient(ctx context.Context, project string) (string, 
 	b.WriteString(fmt.Sprintf("# orient — project:%s\n", project))
 	b.WriteString(fmt.Sprintf("_generated %s_\n\n", now().Format(time.RFC3339)))
 
-	// Rules — project-scoped + global, same fetcher as the global render.
+	// Rules — project-scoped + global, same headline cap as the global render.
+	lim := defaultOrientLimits()
 	rules, _ := s.fetchActiveRules(ctx, project)
-	if len(rules) > 0 {
-		b.WriteString("## Rules\n")
-		for _, r := range rules {
-			b.WriteString(fmt.Sprintf("- %s\n", oneLiner(r.Content)))
-		}
-		b.WriteString("\n")
-	}
+	writeRules(&b, rules, lim.RuleChars)
 
-	// Owner Identity card — just the owner (if configured), not every
-	// promoted person; the point of Focus is to stay narrow.
+	// Owner Identity card — the same lean card as the global render; the point
+	// of Focus is to spend the context on the project, not on the owner.
 	if owner := settings.Get().OwnerEntity(); owner != "" {
 		if row, _ := s.fetchEntityByID(ctx, owner); row != nil {
 			b.WriteString("## Identity\n")
-			renderEntitySection(&b, *row)
+			writeOwnerCard(&b, *row, lim.CardChars, lim.IdentityLines)
 		}
 	}
 
@@ -727,12 +1074,12 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 		}
 		wroteAny = true
 	}
-	if detail.DerivedCard != "" {
+	if card := focusCard(detail.DerivedCard, orientCardChars()); card != "" {
 		if wroteAny {
 			b.WriteString("\n")
 		}
-		b.WriteString(detail.DerivedCard)
-		if !strings.HasSuffix(detail.DerivedCard, "\n") {
+		b.WriteString(card)
+		if !strings.HasSuffix(card, "\n") {
 			b.WriteString("\n")
 		}
 		wroteAny = true
@@ -759,7 +1106,7 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 			}
 			line := fmt.Sprintf("- %s %s **%s** _(%s)_%s", e.Predicate, arrow, e.OtherName, e.OtherType, status)
 			if s := summaries[e.OtherID]; s != "" {
-				line += ": " + truncateForOrient(s, memMax)
+				line += ": " + truncateForOrient(firstSentence(s), 90)
 			}
 			b.WriteString(line + "\n")
 		}
@@ -768,7 +1115,11 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 
 	if len(docs) > 0 {
 		b.WriteString(fmt.Sprintf("**Documents (%d):**\n", len(docs)))
-		for _, d := range docs {
+		for i, d := range docs {
+			if i >= focusListCap {
+				b.WriteString(fmt.Sprintf("_+%d more → doc_list_\n", len(docs)-i))
+				break
+			}
 			b.WriteString(fmt.Sprintf("- %s (%s)\n", d.Title, d.DocType))
 		}
 		b.WriteString("\n")
@@ -776,7 +1127,11 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 
 	if len(loops) > 0 {
 		b.WriteString(fmt.Sprintf("**Open loops (%d):**\n", len(loops)))
-		for _, l := range loops {
+		for i, l := range loops {
+			if i >= focusListCap {
+				b.WriteString(fmt.Sprintf("_+%d more → list_memories(open=true, project=…)_\n", len(loops)-i))
+				break
+			}
 			opened := l.OpenedAt
 			if len(opened) < 10 {
 				opened = l.CreatedAt // defensive fallback, same as the global Open loops section
@@ -792,7 +1147,11 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 
 	if len(recent) > 0 {
 		b.WriteString(fmt.Sprintf("**Recent memories (last 14 days, %d):**\n", len(recent)))
-		for _, m := range recent {
+		for i, m := range recent {
+			if i >= focusListCap {
+				b.WriteString(fmt.Sprintf("_+%d more → list_memories(project=…)_\n", len(recent)-i))
+				break
+			}
 			b.WriteString(fmt.Sprintf("- _%s_ [%s, by %s] %s\n",
 				m.CreatedAt[:10], m.Kind, m.Author, truncateForOrient(m.Summary, memMax)))
 		}
@@ -800,6 +1159,32 @@ func renderFocusBody(detail *EntityDetail, summaries map[string]string, docs []d
 	}
 
 	return b.String()
+}
+
+// focusListCap bounds each list in the Focus card (documents, open loops,
+// recent memories). Focus is the deep view, so it is more generous than the
+// global render, but nothing in it may grow without limit either.
+const focusListCap = 12
+
+// focusCard prepares a project's derived_card for Focus mode: the "Active
+// edges" section is dropped (Focus renders the same edges itself, with
+// neighbor summaries, right below the card) and the prose lines are cut to max
+// characters. get_entity still returns the stored card in full.
+func focusCard(card string, max int) string {
+	if card == "" {
+		return ""
+	}
+	var keep []string
+	skip := false
+	for _, ln := range strings.Split(card, "\n") {
+		if h, ok := strings.CutPrefix(ln, "## "); ok {
+			skip = strings.TrimSpace(h) == "Active edges"
+		}
+		if !skip {
+			keep = append(keep, ln)
+		}
+	}
+	return compactCardForOrient(strings.Join(keep, "\n"), max)
 }
 
 // fetchEntityByID fetches a single entity's promotedEntity-shaped card by
@@ -864,142 +1249,14 @@ func (s *Store) fetchEntitySummaries(ctx context.Context, edges []EntityEdge) ma
 	return out
 }
 
-// ============================================================
-// Map (final section of global orient)
-// ============================================================
-
-// mapDormantProjectLimit is a generous safety cap on the dormant-projects
-// listing — Jason explicitly asked for a GENEROUS map (err toward listing
-// names), so this is only a backstop against a runaway table, not a design
-// intent to hide projects.
-const mapDormantProjectLimit = 500
-
-// mapDocLimit caps the per-title document listing in the map; the total
-// count is always shown, and an overflow note covers anything past the cap.
-const mapDocLimit = 40
-
-// mapTopEntityLimit caps the "most active" entity listing in the map.
-const mapTopEntityLimit = 10
-
-type mapProjectRow struct {
-	Name        string `json:"name"`
-	Summary     string `json:"summary"`
-	DerivedCard string `json:"derived_card"`
-}
-
+// docTitleRow is a document title + type, as listed in Focus mode.
 type docTitleRow struct {
 	Title   string `json:"title"`
 	DocType string `json:"doc_type"`
 }
 
-type mapEntityRow struct {
-	Name         string `json:"name"`
-	Type         string `json:"type"`
-	MentionCount int    `json:"mention_count"`
-}
-
-// orientMapData is everything renderOrientMapBody needs, pre-fetched — split
-// out so the pure render logic is unit-testable without a DB, same idiom as
-// renderDerivedCard/renderFocusBody.
-type orientMapData struct {
-	DormantProjects []mapProjectRow
-	DocTotal        int
-	DocSample       []docTitleRow
-	EntityCounts    map[string]int
-	TopEntities     []mapEntityRow
-}
-
-// renderOrientMap fetches and renders the "## Map" section. Soft-fails like
-// every other orient section — a failed sub-fetch just renders as empty/zero
-// rather than blanking the whole section (or the whole orient call).
-func (s *Store) renderOrientMap(ctx context.Context) string {
-	data := orientMapData{EntityCounts: map[string]int{}}
-	data.DormantProjects, _ = s.fetchDormantProjects(ctx)
-
-	if counts, err := s.countTables(ctx, []string{"document"}, "is_active = true"); err == nil {
-		data.DocTotal = counts["document"]
-	}
-	data.DocSample, _ = s.fetchDocuments(ctx, "", mapDocLimit)
-
-	data.EntityCounts, data.TopEntities = s.fetchMapEntities(ctx)
-
-	return renderOrientMapBody(data)
-}
-
-// renderOrientMapBody is the pure template renderer for the Map section.
-func renderOrientMapBody(d orientMapData) string {
-	var b strings.Builder
-	b.WriteString("## Map\n\n")
-
-	b.WriteString(fmt.Sprintf("**Other projects (%d):**\n", len(d.DormantProjects)))
-	for _, p := range d.DormantProjects {
-		hook := mapHook(p.Summary, p.DerivedCard)
-		if hook != "" {
-			b.WriteString(fmt.Sprintf("- %s — %s\n", p.Name, hook))
-		} else {
-			b.WriteString(fmt.Sprintf("- %s\n", p.Name))
-		}
-	}
-	b.WriteString("\n")
-
-	b.WriteString(fmt.Sprintf("**Documents:** %d\n", d.DocTotal))
-	for _, doc := range d.DocSample {
-		b.WriteString(fmt.Sprintf("- %s (%s)\n", doc.Title, doc.DocType))
-	}
-	if overflow := d.DocTotal - len(d.DocSample); overflow > 0 {
-		b.WriteString(fmt.Sprintf("_...and %d more_\n", overflow))
-	}
-	b.WriteString("\n")
-
-	b.WriteString("**Entities:** ")
-	var typeParts []string
-	for _, t := range ValidEntityTypes {
-		typeParts = append(typeParts, fmt.Sprintf("%s: %d", t, d.EntityCounts[string(t)]))
-	}
-	b.WriteString(strings.Join(typeParts, ", "))
-	b.WriteString("\n")
-	if len(d.TopEntities) > 0 {
-		var top []string
-		for _, e := range d.TopEntities {
-			top = append(top, fmt.Sprintf("%s (%s)", e.Name, e.Type))
-		}
-		b.WriteString("Top: " + strings.Join(top, ", ") + "\n")
-	}
-	b.WriteString("\n")
-
-	b.WriteString("_pull: get_entity · doc_get · recall · orient(project=…)_\n")
-
-	return b.String()
-}
-
-// fetchDormantProjects returns every non-merged project entity that isn't
-// promoted — i.e. every project NOT already surfaced in the "Active
-// projects" section (fetchPromoted selects promoted=true; this is its
-// complement). No recency gate — dormant is exactly "not promoted" here.
-func (s *Store) fetchDormantProjects(ctx context.Context) ([]mapProjectRow, error) {
-	// promoted != true (not = false): rows predating the promoted field carry
-	// NONE, and those are exactly the dormant ones. mention_count/last_seen
-	// must be projected — SurrealDB rejects ORDER BY on non-projected fields.
-	stmt := fmt.Sprintf(`SELECT name, summary, derived_card, mention_count, last_seen FROM project
-		WHERE merged_into IS NONE AND promoted != true
-		ORDER BY mention_count DESC, last_seen DESC LIMIT %d;`, mapDormantProjectLimit)
-	res, err := s.db.SQL(ctx, stmt, true)
-	if err != nil {
-		return nil, err
-	}
-	if len(res) == 0 || len(res[0].Result) == 0 {
-		return nil, nil
-	}
-	var rows []mapProjectRow
-	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
 // fetchDocuments returns document titles + doc_type, newest first, capped at
-// limit. project == "" fetches across every project (global map use); a
-// non-empty project scopes to it (Focus use).
+// limit, scoped to a project (Focus use).
 func (s *Store) fetchDocuments(ctx context.Context, project string, limit int) ([]docTitleRow, error) {
 	// is_active != false (not = true): docs predating the is_active field
 	// carry NONE and are live. created_at must be projected — SurrealDB
@@ -1024,129 +1281,41 @@ func (s *Store) fetchDocuments(ctx context.Context, project string, limit int) (
 	return rows, nil
 }
 
-// fetchMapEntities returns entity counts by type (across all 7 tables) and
-// the top mapTopEntityLimit entities globally by mention_count.
-func (s *Store) fetchMapEntities(ctx context.Context) (map[string]int, []mapEntityRow) {
-	entTables := make([]string, len(ValidEntityTypes))
-	for i, t := range ValidEntityTypes {
-		entTables[i] = string(t)
-	}
-	counts, err := s.countTables(ctx, entTables, "merged_into IS NONE")
-	if err != nil {
-		counts = map[string]int{}
-	}
-
-	var all []mapEntityRow
-	for _, t := range ValidEntityTypes {
-		stmt := fmt.Sprintf(`SELECT name, meta::tb(id) AS type, mention_count FROM %s
-			WHERE merged_into IS NONE ORDER BY mention_count DESC LIMIT %d;`, t, mapTopEntityLimit)
-		res, err := s.db.SQL(ctx, stmt, true)
-		if err != nil || len(res) == 0 || len(res[0].Result) == 0 {
+// entityHook derives the one-line "name — hook" text for an entity: the first
+// sentence (cut to ~90 chars) of its hand_notes when a human has written some
+// — curated text is the best description there is — otherwise of its summary.
+// Returns "" when the entity has neither; the caller then renders the bare
+// name. (It used to fall back to the first Facts bullet on the card, which is
+// just the newest fact and usually describes something else entirely.)
+func entityHook(handNotes, summary string) string {
+	for _, ln := range strings.Split(handNotes, "\n") {
+		ln = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(ln), "-*> "))
+		if ln == "" || strings.HasPrefix(ln, "#") {
 			continue
 		}
-		var rows []mapEntityRow
-		if json.Unmarshal(res[0].Result, &rows) == nil {
-			all = append(all, rows...)
-		}
+		return truncateForOrient(firstSentence(ln), 90)
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].MentionCount > all[j].MentionCount })
-	if len(all) > mapTopEntityLimit {
-		all = all[:mapTopEntityLimit]
+	if summary == "" {
+		return ""
 	}
-	return counts, all
-}
-
-// mapHook derives the Map's "- name — hook" hook text: the first sentence of
-// the entity's summary, or (if no summary) the first "## Facts" bullet from
-// its derived_card, truncated to ~90 chars. Returns "" if neither is
-// available — the caller renders just the bare name in that case.
-func mapHook(summary, derivedCard string) string {
-	if summary != "" {
-		return truncateForOrient(firstSentence(summary), 90)
-	}
-	if line := firstFactsLine(derivedCard); line != "" {
-		return truncateForOrient(line, 90)
-	}
-	return ""
+	return truncateForOrient(firstSentence(summary), 90)
 }
 
 // firstSentence returns the text up to (and including) the first sentence
-// terminator, or the whole (de-newlined) string if there isn't one.
+// terminator, or the whole (de-newlined) string if there isn't one. A
+// terminator only counts when followed by a space or the end of the string,
+// so "ducktyping.dev" and "v0.4.2" do not end a sentence.
 func firstSentence(s string) string {
 	s = oneLiner(s)
-	if i := strings.IndexAny(s, ".!?"); i >= 0 {
-		return strings.TrimSpace(s[:i+1])
+	for i, r := range s {
+		if r != '.' && r != '!' && r != '?' {
+			continue
+		}
+		if i+1 == len(s) || s[i+1] == ' ' {
+			return strings.TrimSpace(s[:i+1])
+		}
 	}
 	return s
-}
-
-// firstFactsLine returns the first "## Facts" bullet from a derived_card,
-// with its trailing " _(author, day)_" attribution stripped (same peel as
-// compactCardForOrient). Returns "" if the card has no Facts section.
-func firstFactsLine(card string) string {
-	section := ""
-	for _, ln := range strings.Split(card, "\n") {
-		if h, ok := strings.CutPrefix(ln, "## "); ok {
-			section = strings.TrimSpace(h)
-			continue
-		}
-		if section != "Facts" || !strings.HasPrefix(ln, "- ") {
-			continue
-		}
-		body := strings.TrimPrefix(ln, "- ")
-		if j := strings.LastIndex(body, " _("); j >= 0 && strings.HasSuffix(body, ")_") {
-			body = body[:j]
-		}
-		return body
-	}
-	return ""
-}
-
-// renderEntitySection writes one card section for an entity.
-func renderEntitySection(b *strings.Builder, e promotedEntity) {
-	header := e.Name
-	if e.Aliases != nil && len(e.Aliases) > 1 {
-		// list aliases other than the canonical name
-		var alts []string
-		for _, a := range e.Aliases {
-			if !strings.EqualFold(a, e.Name) {
-				alts = append(alts, a)
-			}
-		}
-		if len(alts) > 0 {
-			header += " _(" + strings.Join(alts, ", ") + ")_"
-		}
-	}
-	b.WriteString(fmt.Sprintf("### %s\n", header))
-	// Render order: hand_notes first (curated voice), then derived_card (system view),
-	// then summary as a final fallback if the entity has neither.
-	wroteAny := false
-	if e.HandNotes != "" {
-		b.WriteString(e.HandNotes)
-		if !strings.HasSuffix(e.HandNotes, "\n") {
-			b.WriteString("\n")
-		}
-		wroteAny = true
-	}
-	if e.DerivedCard != "" {
-		if wroteAny {
-			b.WriteString("\n")
-		}
-		card := compactCardForOrient(e.DerivedCard, orientCardChars())
-		b.WriteString(card)
-		if !strings.HasSuffix(card, "\n") {
-			b.WriteString("\n")
-		}
-		wroteAny = true
-	}
-	if !wroteAny && e.Summary != "" {
-		b.WriteString(e.Summary)
-		b.WriteString("\n")
-	}
-	if e.LastEditedBy != "" {
-		b.WriteString(fmt.Sprintf("_last edited by %s at %s_\n", e.LastEditedBy, e.LastEditedAt.Format(time.RFC3339)))
-	}
-	b.WriteString("\n")
 }
 
 // ============================================================
@@ -1164,19 +1333,6 @@ type promotedEntity struct {
 	LastSeen     time.Time `json:"last_seen"`
 	LastEditedBy string    `json:"last_edited_by"`
 	LastEditedAt time.Time `json:"last_edited_at"`
-}
-
-// selfishness returns a sort-key hint that lands the owner's own identity card
-// first in the Identity section. Configured via RILL_OWNER_ENTITY — set it to
-// the owner's record id (e.g. "person:alice" or "person:`Alice Jones`").
-// Match is by record id, which naturally folds in every alias on that entity,
-// since aliases live on the same record. When unset, no entity is "owner" and
-// promoted persons sort purely by mention_count / last_seen.
-func (e promotedEntity) selfishness() int {
-	if owner := settings.Get().OwnerEntity(); owner != "" && e.ID == owner {
-		return 100
-	}
-	return 0
 }
 
 func (s *Store) fetchPromoted(ctx context.Context, table string) ([]promotedEntity, error) {
@@ -1223,91 +1379,6 @@ func (s *Store) fetchActiveRules(ctx context.Context, project string) ([]ruleRow
 		return nil, err
 	}
 	return rows, nil
-}
-
-type prefRow struct {
-	Subject string `json:"subject"`
-	Object  string `json:"object"`
-	Valence string `json:"valence"`
-}
-
-func (s *Store) fetchActivePreferences(ctx context.Context, owner string) ([]prefRow, error) {
-	where := "valid_until IS NONE"
-	if owner != "" {
-		where += " AND in != " + owner
-	}
-	stmt := fmt.Sprintf(`SELECT in.name AS subject, out.name AS object, valence, valid_from FROM prefers WHERE %s ORDER BY valid_from DESC LIMIT 30;`, where)
-	res, err := s.db.SQL(ctx, stmt, true)
-	if err != nil {
-		return nil, err
-	}
-	if len(res) == 0 || len(res[0].Result) == 0 {
-		return nil, nil
-	}
-	var rows []prefRow
-	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-type relRow struct {
-	Subject   string `json:"subject"`
-	Object    string `json:"object"`
-	Predicate string `json:"predicate"`
-	Role      string `json:"role"`
-}
-
-func (s *Store) fetchActiveRelationships(ctx context.Context, owner string) ([]relRow, error) {
-	// Exclude the owner as subject — their edges already render in the Identity
-	// card's Active edges section. Non-owner subjects still surface (additive).
-	ownerClause := ""
-	if owner != "" {
-		ownerClause = " AND in != " + owner
-	}
-	var out []relRow
-	// works_at
-	r, _ := s.db.SQL(ctx, fmt.Sprintf(`SELECT in.name AS subject, out.name AS object, role_title AS role, valid_from FROM works_at WHERE valid_until IS NONE%s ORDER BY valid_from DESC LIMIT 10;`, ownerClause), true)
-	if len(r) > 0 && len(r[0].Result) > 0 {
-		var rows []relRow
-		_ = json.Unmarshal(r[0].Result, &rows)
-		for i := range rows {
-			rows[i].Predicate = "works_at"
-		}
-		out = append(out, rows...)
-	}
-	// works_on — recency-gated: only projects touched within the orient window.
-	// Edges stay valid in the graph; this filters visibility only.
-	r, _ = s.db.SQL(ctx, fmt.Sprintf(`SELECT in.name AS subject, out.name AS object, valid_from FROM works_on WHERE valid_until IS NONE AND out.last_edited_at > %s%s ORDER BY valid_from DESC LIMIT 10;`, EscapeDatetime(orientRecencyCutoff()), ownerClause), true)
-	if len(r) > 0 && len(r[0].Result) > 0 {
-		var rows []relRow
-		_ = json.Unmarshal(r[0].Result, &rows)
-		for i := range rows {
-			rows[i].Predicate = "works_on"
-		}
-		out = append(out, rows...)
-	}
-	// uses
-	r, _ = s.db.SQL(ctx, fmt.Sprintf(`SELECT in.name AS subject, out.name AS object, valid_from FROM uses WHERE valid_until IS NONE%s ORDER BY valid_from DESC LIMIT 10;`, ownerClause), true)
-	if len(r) > 0 && len(r[0].Result) > 0 {
-		var rows []relRow
-		_ = json.Unmarshal(r[0].Result, &rows)
-		for i := range rows {
-			rows[i].Predicate = "uses"
-		}
-		out = append(out, rows...)
-	}
-	// depends_on
-	r, _ = s.db.SQL(ctx, fmt.Sprintf(`SELECT in.name AS subject, out.name AS object, valid_from FROM depends_on WHERE valid_until IS NONE%s ORDER BY valid_from DESC LIMIT 10;`, ownerClause), true)
-	if len(r) > 0 && len(r[0].Result) > 0 {
-		var rows []relRow
-		_ = json.Unmarshal(r[0].Result, &rows)
-		for i := range rows {
-			rows[i].Predicate = "depends_on"
-		}
-		out = append(out, rows...)
-	}
-	return out, nil
 }
 
 type recentMem struct {
@@ -1436,9 +1507,13 @@ func truncateForOrient(s string, max int) string {
 		return s
 	}
 	cut := string(r[:max])
-	// Prefer the last sentence end, if it's at least halfway in (avoid a tiny stub).
-	if i := strings.LastIndexAny(cut, ".!?"); i >= len(cut)/2 {
-		return strings.TrimSpace(cut[:i+1])
+	// Prefer the last sentence end, if it's at least halfway in (avoid a tiny
+	// stub). A terminator only counts when a space follows it, so the cut never
+	// lands inside "ducktyping.dev" or "v0.4.2".
+	for i := len(cut) - 2; i >= len(cut)/2; i-- {
+		if (cut[i] == '.' || cut[i] == '!' || cut[i] == '?') && cut[i+1] == ' ' {
+			return strings.TrimSpace(cut[:i+1])
+		}
 	}
 	// Else cut at the last word boundary.
 	if i := strings.LastIndex(cut, " "); i >= len(cut)/2 {

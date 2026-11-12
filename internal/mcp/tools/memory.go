@@ -175,7 +175,7 @@ func NewOrientTool(s *memory.Store) *OrientTool { return &OrientTool{store: s} }
 func (t *OrientTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "orient",
-		Description:    "Session-boot orientation blob, rendered per scope. Global (no project): rules + identity + promoted entity cards + preferences + relationships + a per-caller 'Since last orient' delta + recent memories + open loops + a Map of everything else reachable (dormant projects, doc titles, entity counts). With project=X: Focus mode — rules + identity + delta + X's full card with 1-hop edges + X-scoped docs, open loops, and recent memories (promoted-entity dumps are omitted; use global orient for those). Set force_regen=true to rebuild even if cache is fresh.",
+		Description:    "Session-boot orientation, kept small on purpose (a few thousand tokens, held to a size budget). Global (no project): a per-caller 'Since last orient' delta, rule headlines, the owner's identity, pinned entities, recently active projects with the names of the rest, the newest recent memories and open loops, and entity/document counts. It shows the top of each list and names the tool that returns the rest (recall, get_entity, list_memories, doc_list). With project=X: Focus mode — rules + identity + delta + X's full card with 1-hop edges + X-scoped docs, open loops, and recent memories. Set force_regen=true to rebuild even if cache is fresh.",
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -459,6 +459,7 @@ func (t *ListMemoriesTool) Definition() mcp.ToolDefinition {
 				"author":  map[string]any{"type": "string", "description": "Filter by author (e.g. operator handle for humans, 'claude' for autonomous)"},
 				"limit":   map[string]any{"type": "integer", "description": "Max memories (default 50)"},
 				"before":  map[string]any{"type": "string", "description": "RFC3339 timestamp — return memories strictly before this. Use the previous page's last created_at for pagination."},
+				"open":    map[string]any{"type": "boolean", "description": "true = only open loops (orient shows just the newest few); false = only non-open. Omit for all."},
 			},
 		},
 	}
@@ -471,6 +472,7 @@ func (t *ListMemoriesTool) Call(ctx context.Context, params json.RawMessage) (an
 		Author  string      `json:"author"`
 		Limit   int         `json:"limit"`
 		Before  string      `json:"before"`
+		Open    *flexBool   `json:"open"`
 	}
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &args); err != nil {
@@ -482,6 +484,7 @@ func (t *ListMemoriesTool) Call(ctx context.Context, params json.RawMessage) (an
 		Project: args.Project,
 		Author:  args.Author,
 		Limit:   args.Limit,
+		Open:    (*bool)(args.Open),
 	}
 	if args.Before != "" {
 		if t, err := time.Parse(time.RFC3339Nano, args.Before); err == nil {
