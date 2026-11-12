@@ -4,6 +4,28 @@ All notable changes to Rill are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — Loops: a "don't let me forget" list
+
+Open loops were a bare flag: easy to set, nowhere to see, never closed. They
+are now a small reminder list. This is not task tracking — there is no status,
+assignee or priority.
+
+### Added
+- **Due dates.** `remember(due="YYYY-MM-DD")` opens a loop that stays out of
+  orient until that date, then shows at the top as due.
+- **Snooze and close.** `edit_memory(due=...)` moves the date;
+  `edit_memory(outcome="what happened")` closes the loop and keeps how it
+  ended. `closed_at` is recorded.
+- **Loops page** in the web UI: Due, Open and Snoozed sections, quick add,
+  close with an optional outcome, snooze presets, undo.
+- `GET /api/memories?open=true`; `PATCH /api/memory/{id}` accepts `open`,
+  `due` and `outcome`.
+
+### Changed
+- Orient's Open loops section lists due items first (most overdue first),
+  then the newest undated ones, and counts snoozed loops instead of listing
+  them.
+
 ## [0.5.0] — Writes land, orient stays small
 
 Rill had become hard for agents to use: about one `remember` call in five was
