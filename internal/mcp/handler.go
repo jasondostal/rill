@@ -33,12 +33,15 @@ func NewHandler(reg *Registry, opts HandlerOpts) *Handler {
 // ServeHTTP handles JSON-RPC requests at POST /mcp.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		writeJSON(w, http.StatusMethodNotAllowed, newError(nil, ErrInvalid, "POST required"))
 		return
 	}
 
 	var req Request
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber() // JSON-RPC IDs must round-trip even beyond float64 precision.
+	if err := dec.Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, newError(nil, ErrParse, "invalid JSON"))
 		return
 	}
@@ -56,7 +59,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	version, protocolErr := requestVersion(r.Header, req)
+	if protocolErr != nil {
+		rilllog.Logger().Warn("mcp: request rejected", "code", protocolErr.Error.Code)
+		writeJSON(w, http.StatusBadRequest, protocolErr)
+		return
+	}
+
 	result, err := h.dispatch(r.Context(), req.Method, req.Params)
+	if errors.Is(err, errMethodNotFound) {
+		status := http.StatusOK
+		if version == statelessVersion {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, newError(req.ID, ErrMethod, "method not found"))
+		return
+	}
 	if err != nil {
 		rilllog.Logger().Error("mcp: tool dispatch error", "method", req.Method, "req_id", req.ID, "error", err)
 		// User-facing errors (validation / bad input / DB constraint / not-found /
@@ -72,13 +90,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if version == statelessVersion {
+		result["resultType"] = "complete"
+	}
+	// Keep discovery visible without logging request bodies or credentials.
+	switch req.Method {
+	case "server/discover", "tools/list", "initialize":
+		rilllog.Logger().Info("mcp: discovery", "method", req.Method, "protocol", version)
+	}
 	writeJSON(w, http.StatusOK, newResponse(req.ID, result))
 }
 
-func (h *Handler) dispatch(ctx context.Context, method string, params json.RawMessage) (any, error) {
+var errMethodNotFound = errors.New("method not found")
+
+func (h *Handler) dispatch(ctx context.Context, method string, params json.RawMessage) (map[string]any, error) {
 	switch method {
+	case "server/discover":
+		return discover(), nil
 	case "initialize":
-		return h.handleInitialize(params)
+		return initialize(params), nil
 	case "ping":
 		// MCP keepalive. The reply must carry an empty result object; a
 		// non-nil map serializes as {} (nil would be dropped by the Result
@@ -90,24 +120,11 @@ func (h *Handler) dispatch(ctx context.Context, method string, params json.RawMe
 	case "tools/call":
 		return h.handleToolsCall(ctx, params)
 	default:
-		return nil, nil // notifications — silently accept
+		return nil, errMethodNotFound
 	}
 }
 
-func (h *Handler) handleInitialize(_ json.RawMessage) (any, error) {
-	return map[string]any{
-		"protocolVersion": "2024-11-05",
-		"serverInfo": map[string]string{
-			"name":    "rill",
-			"version": "0.5.2",
-		},
-		"capabilities": map[string]any{
-			"tools": map[string]bool{},
-		},
-	}, nil
-}
-
-func (h *Handler) handleToolsList() (any, error) {
+func (h *Handler) handleToolsList() (map[string]any, error) {
 	tools := h.registry.Discover()
 	defs := make([]map[string]any, len(tools))
 	for i, t := range tools {
@@ -130,7 +147,7 @@ type toolsCallParams struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-func (h *Handler) handleToolsCall(ctx context.Context, params json.RawMessage) (any, error) {
+func (h *Handler) handleToolsCall(ctx context.Context, params json.RawMessage) (map[string]any, error) {
 	var p toolsCallParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err

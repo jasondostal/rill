@@ -4,6 +4,13 @@ All notable changes to Rill are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.3] — MCP discovery
+
+### Fixed
+- Clients can discover tools with `server/discover` or negotiate a supported
+  version with `initialize`. Rill preserves large numeric request IDs and
+  returns a JSON-RPC error for unknown methods.
+
 ## [0.5.2] — MCP startup
 
 ### Fixed

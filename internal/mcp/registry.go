@@ -35,17 +35,20 @@ type Error struct {
 
 // ErrData holds error code and message.
 type ErrData struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int            `json:"code"`
+	Message string         `json:"message"`
+	Data    map[string]any `json:"data,omitempty"`
 }
 
 // Standard JSON-RPC error codes.
 const (
-	ErrParse    = -32700
-	ErrInvalid  = -32600
-	ErrMethod   = -32601
-	ErrParams   = -32602
-	ErrInternal = -32603
+	ErrParse          = -32700
+	ErrInvalid        = -32600
+	ErrMethod         = -32601
+	ErrParams         = -32602
+	ErrInternal       = -32603
+	ErrHeaderMismatch = -32020
+	ErrVersion        = -32022
 )
 
 // ErrUserFacing marks an error whose message is safe to return to the MCP

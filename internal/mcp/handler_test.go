@@ -162,7 +162,7 @@ func call(t *testing.T, h *mcp.Handler, body string) *httptest.ResponseRecorder 
 
 func mustDecode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
 	t.Helper()
-	if err := json.NewDecoder(rec.Body).Decode(v); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
 }
