@@ -4,6 +4,12 @@ All notable changes to Rill are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] — MCP startup
+
+### Fixed
+- Rill now returns an empty HTTP 202 for MCP notifications. Codex can
+  finish initialization and discover tools over Streamable HTTP.
+
 ## [0.5.1] — Loops: a "don't let me forget" list
 
 Open loops were a bare flag: easy to set, nowhere to see, never closed. They

@@ -29,6 +29,23 @@ func TestInitialize(t *testing.T) {
 	}
 }
 
+// Streamable HTTP clients finish the handshake with a notification.
+// A JSON-RPC response here can close the transport before tools/list.
+func TestMCPNotificationAccepted(t *testing.T) {
+	h := setupHandler()
+	for _, tc := range []struct{ name, body string }{
+		{"initialized", `{"jsonrpc":"2.0","method":"notifications/initialized"}`},
+		{"cancelled", `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := call(t, h, tc.body)
+			if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+				t.Fatalf("expected empty HTTP 202, got %d %q", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 // TestPing guards the MCP keepalive reply. The response must carry a present,
 // empty result object — a bare {"jsonrpc":"2.0","id":N} (result dropped by
 // omitempty) is an invalid JSON-RPC response that strict clients reject, which

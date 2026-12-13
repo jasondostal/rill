@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jasondostal/rill/internal/auth"
@@ -44,6 +45,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if req.JSONRPC != JSONRPCVersion {
 		writeJSON(w, http.StatusBadRequest, newError(req.ID, ErrInvalid, "jsonrpc must be 2.0"))
+		return
+	}
+
+	// Streamable HTTP accepts notifications without a JSON-RPC response.
+	// In particular, an id:null reply to notifications/initialized breaks
+	// the handshake for strict clients before they can request tools/list.
+	if req.ID == nil && strings.HasPrefix(req.Method, "notifications/") {
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 
@@ -90,7 +99,7 @@ func (h *Handler) handleInitialize(_ json.RawMessage) (any, error) {
 		"protocolVersion": "2024-11-05",
 		"serverInfo": map[string]string{
 			"name":    "rill",
-			"version": "0.5.1",
+			"version": "0.5.2",
 		},
 		"capabilities": map[string]any{
 			"tools": map[string]bool{},
