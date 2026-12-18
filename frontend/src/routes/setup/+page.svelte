@@ -1,5 +1,5 @@
 <script>
-  import { api } from '$lib/api.js';
+  import { api } from '#lib/api.js';
   import { goto } from '$app/navigation';
 
   let username = $state('');
@@ -40,7 +40,7 @@
 
     <label>
       <span>Username</span>
-      <input type="text" bind:value={username} autocomplete="username" required autofocus />
+      <input type="text" bind:value={username} autocomplete="username" required />
     </label>
 
     <label>

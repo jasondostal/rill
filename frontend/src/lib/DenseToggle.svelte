@@ -1,7 +1,7 @@
 <script>
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import LayoutList from '@lucide/svelte/icons/layout-list';
-  import { prefs } from '$lib/prefs.js';
+  import { prefs } from '#lib/prefs.js';
 
   let { dense = prefs.dense, ontoggle } = $props();
 </script>

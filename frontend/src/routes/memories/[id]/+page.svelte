@@ -1,7 +1,7 @@
 <script>
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { api } from '$lib/api.js';
+  import { api } from '#lib/api.js';
   import { toast } from 'svelte-sonner';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 

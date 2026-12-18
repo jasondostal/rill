@@ -8,7 +8,7 @@
     <link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
     <title>Rill</title>
     <script>
-      // Pre-paint theme application — mirrors $lib/theme.js so the persisted
+      // Pre-paint theme application — mirrors #lib/theme.js so the persisted
       // OKLCH theme lands before first paint (no flash). Keep in sync with
       // applyTheme()/PRESETS there.
       (function () {
@@ -20,7 +20,7 @@
             return a == null ? 'oklch(' + L + ' ' + C + ' ' + H + ')'
                              : 'oklch(' + L + ' ' + C + ' ' + H + ' / ' + a + ')';
           };
-          var KIND = { decision: 85, preference: 330, insight: 195, procedure: 255, fact: 150, identity: 300, rule: 30 };
+          var KIND = { decision: 85, preference: 330, insight: 195, procedure: 255, fact: 150, identity: 300, rule: 30, idea: 110, note: 225 };
           var ENT = { person: 25, project: 255, tool: 150, organization: 300, place: 85, preference: 330, concept: 195 };
           var DEF = { mode: 'dark', bgL: 0.175, bgC: 0.018, catC: 0.16, hueShift: 0, bgH: 265, accentL: 0.70, accentC: 0.19, accentH: 255 };
           var p = DEF;

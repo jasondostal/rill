@@ -1,7 +1,7 @@
 :root {
   /* OKLCH color system — perceptually uniform, dark-first.
      These are the static "Electric" defaults; the theme engine
-     ($lib/theme.js) rewrites every color token below at runtime from a few
+     (#lib/theme.js) rewrites every color token below at runtime from a few
      knobs, and a pre-paint script in app.html applies the persisted theme
      before first paint. Components reference var(--token) only — never a
      literal. The 7 memory kinds (--k-*) and 7 entity types (--e-*) each get a

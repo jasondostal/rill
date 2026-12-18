@@ -2,7 +2,7 @@
   // Live OKLCH theme panel: curated presets + tuning sliders. Writes the theme
   // knobs back via onChange; the layout persists + applies them, so the whole
   // site retints instantly. Port of the Claude Design prototype's ThemePicker.
-  import { ok, PRESETS, KIND_HUES, activePresetName } from '$lib/theme.js';
+  import { ok, PRESETS, KIND_HUES, activePresetName } from '#lib/theme.js';
   import X from '@lucide/svelte/icons/x';
 
   let { value, open = false, onChange, onClose } = $props();
@@ -31,7 +31,7 @@
 </script>
 
 {#if open}
-  <aside class="theme-panel" role="dialog" aria-label="Theme">
+  <div class="theme-panel" role="dialog" aria-label="Theme">
     <header class="tp-head">
       <div>
         <div class="tp-title">Theme</div>
@@ -73,7 +73,7 @@
     </div>
 
     <div class="tp-foot mono">All views retint live · tokens only</div>
-  </aside>
+  </div>
 {/if}
 
 <style>

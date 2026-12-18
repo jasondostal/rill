@@ -1,8 +1,8 @@
 <script>
-  import { api } from '$lib/api.js';
-  import { prefs } from '$lib/prefs.js';
-  import DenseToggle from '$lib/DenseToggle.svelte';
-  import PageHeader from '$lib/PageHeader.svelte';
+  import { api } from '#lib/api.js';
+  import { prefs } from '#lib/prefs.js';
+  import DenseToggle from '#lib/DenseToggle.svelte';
+  import PageHeader from '#lib/PageHeader.svelte';
   import { onMount } from 'svelte';
   import { toast } from 'svelte-sonner';
 

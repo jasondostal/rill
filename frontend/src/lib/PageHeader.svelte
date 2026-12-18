@@ -2,10 +2,10 @@
   // Consistent page header: a section icon (accent-colored) + title on the left,
   // optional actions/meta on the right via the default snippet. Pass `section`
   // to reuse the sidebar's icon for that section, or `icon` for a one-off.
-  import { icons } from '$lib/navItems.js';
+  import { icons } from '#lib/navItems.js';
 
   let { section = '', icon = null, title, children } = $props();
-  const Icon = icon ?? (section ? icons[section] : null);
+  const Icon = $derived(icon ?? (section ? icons[section] : null));
 </script>
 
 <header class="page-header">

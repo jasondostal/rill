@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { beforeNavigate, goto } from '$app/navigation';
-  import { api } from '$lib/api.js';
+  import { api } from '#lib/api.js';
   import { toast } from 'svelte-sonner';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import AlertTriangle from '@lucide/svelte/icons/triangle-alert';

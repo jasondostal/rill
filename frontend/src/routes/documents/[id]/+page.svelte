@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { api } from '$lib/api.js';
-  import { renderMarkdown } from '$lib/markdown.js';
+  import { api } from '#lib/api.js';
+  import { renderMarkdown } from '#lib/markdown.js';
   import { toast } from 'svelte-sonner';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import X from '@lucide/svelte/icons/x';

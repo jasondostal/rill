@@ -3,11 +3,11 @@
   // wheel. Every value is a live CSS custom property; the page re-reads computed
   // values whenever the theme changes, so it visibly retints.
   import { onMount } from 'svelte';
-  import PageHeader from '$lib/PageHeader.svelte';
-  import StatCard from '$lib/components/StatCard.svelte';
-  import KindBadge from '$lib/components/KindBadge.svelte';
-  import EntityBadge from '$lib/components/EntityBadge.svelte';
-  import { KINDS, ENTITY_TYPES, KIND_HUES, ENTITY_HUES, loadTheme } from '$lib/theme.js';
+  import PageHeader from '#lib/PageHeader.svelte';
+  import StatCard from '#lib/components/StatCard.svelte';
+  import KindBadge from '#lib/components/KindBadge.svelte';
+  import EntityBadge from '#lib/components/EntityBadge.svelte';
+  import { KINDS, ENTITY_TYPES, KIND_HUES, ENTITY_HUES, loadTheme } from '#lib/theme.js';
 
   let tick = $state(0);
   let theme = $state(loadTheme());

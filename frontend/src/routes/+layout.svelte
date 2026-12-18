@@ -4,14 +4,14 @@
   import { onMount } from 'svelte';
   import { afterNavigate } from '$app/navigation';
   import { goto } from '$app/navigation';
-  import { api } from '$lib/api.js';
-  import CommandPalette from '$lib/CommandPalette.svelte';
-  import ProjectSelector from '$lib/ProjectSelector.svelte';
+  import { api } from '#lib/api.js';
+  import CommandPalette from '#lib/CommandPalette.svelte';
+  import ProjectSelector from '#lib/ProjectSelector.svelte';
   import { Toaster } from 'svelte-sonner';
-  import { navItems, icons } from '$lib/navItems.js';
-  import { applyTheme, loadTheme, saveTheme } from '$lib/theme.js';
-  import { prefs } from '$lib/prefs.js';
-  import ThemePicker from '$lib/ThemePicker.svelte';
+  import { navItems, icons } from '#lib/navItems.js';
+  import { applyTheme, loadTheme, saveTheme } from '#lib/theme.js';
+  import { prefs } from '#lib/prefs.js';
+  import ThemePicker from '#lib/ThemePicker.svelte';
   import Droplets from '@lucide/svelte/icons/droplets';
   import Menu from '@lucide/svelte/icons/menu';
   import Palette from '@lucide/svelte/icons/palette';
@@ -192,9 +192,4 @@
   }
   .side-foot-btn:hover { background: var(--surface-2); color: var(--text); }
   .side-foot-btn.on { color: var(--accent); background: var(--accent-bg); }
-  .nav-section {
-    margin-top: 0.6rem; padding: 0.3rem 0.4rem 0.1rem;
-    font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--text-faint); border-top: 1px solid var(--border);
-  }
 </style>

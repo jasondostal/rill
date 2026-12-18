@@ -8,7 +8,7 @@
 
 # Stage 1: build the SvelteKit SPA. Output lands in frontend/build/ as
 # static HTML + per-route shells + content-hashed _app/immutable/ chunks.
-FROM node:22-bookworm-slim@sha256:689c11043dad91472750cd824c97dd5e2318e9dd6f954e492fe7af0135d33ceb AS frontend-builder
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -20,20 +20,21 @@ RUN npm run build
 # so //go:embed all:webui captures the real bundle. -trimpath strips host
 # paths from the binary so the image doesn't leak /home/<user>/... into
 # stack traces or debug info.
-FROM golang:1.26-bookworm@sha256:252599aeb51ad60b83e4d8821802068127c528c707cb7dd7afd93be057c6011c AS builder
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
 RUN rm -rf internal/server/webui/*
 COPY --from=frontend-builder /app/frontend/build/ internal/server/webui/
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o rill ./cmd/rill
 
 # Stage 3: minimal runtime. Alpine for curl-based healthcheck; the binary
 # is static so it runs unmodified.
-FROM alpine:3.21@sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 RUN apk add --no-cache ca-certificates curl
-RUN adduser -D -h /app rill
+RUN adduser -D -h /app rill && mkdir -p /var/lib/rill && chown rill:rill /var/lib/rill
 COPY --from=builder /app/rill /usr/local/bin/rill
 USER rill
 WORKDIR /app

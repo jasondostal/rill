@@ -1,12 +1,12 @@
 <script>
   import { onMount } from 'svelte';
   import { toast } from 'svelte-sonner';
-  import { api } from '$lib/api.js';
-  import { prefs } from '$lib/prefs.js';
-  import PageHeader from '$lib/PageHeader.svelte';
-  import KindBadge from '$lib/components/KindBadge.svelte';
-  import ProjectChip from '$lib/components/ProjectChip.svelte';
-  import { KINDS } from '$lib/colors.js';
+  import { api } from '#lib/api.js';
+  import { prefs } from '#lib/prefs.js';
+  import PageHeader from '#lib/PageHeader.svelte';
+  import KindBadge from '#lib/components/KindBadge.svelte';
+  import ProjectChip from '#lib/components/ProjectChip.svelte';
+  import { KINDS } from '#lib/colors.js';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
 
   const AUTHORS = [

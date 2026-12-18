@@ -1,9 +1,9 @@
 <script>
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { prefs } from '$lib/prefs.js';
-  import { api } from '$lib/api.js';
-  import { navItems, icons } from '$lib/navItems.js';
+  import { prefs } from '#lib/prefs.js';
+  import { api } from '#lib/api.js';
+  import { navItems, icons } from '#lib/navItems.js';
   import Search from '@lucide/svelte/icons/search';
 
   let open = $state(false);

@@ -14,6 +14,7 @@ import (
 	"github.com/jasondostal/rill/internal/document"
 	rilllog "github.com/jasondostal/rill/internal/log"
 	"github.com/jasondostal/rill/internal/memory"
+	"github.com/jasondostal/rill/internal/version"
 )
 
 // The authenticated caller and any self-reported model are different
@@ -193,7 +194,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, map[string]any{
 		"status":    "ok",
 		"db_status": map[bool]string{true: "connected", false: "disconnected"}[dbHealthy],
-		"version":   "0.5.3",
+		"version":   version.Current,
 		"name":      "rill",
 	})
 }

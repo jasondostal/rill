@@ -1,5 +1,5 @@
 // Rill categorical color helpers. Colors themselves live as CSS custom
-// properties on :root, written by the OKLCH theme engine ($lib/theme.js) — so
+// properties on :root, written by the OKLCH theme engine (#lib/theme.js) — so
 // everything retints live with the active theme. This module just maps a
 // memory kind / entity type / project to the right var() reference, and owns
 // the canonical display order.

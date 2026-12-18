@@ -1,9 +1,9 @@
 <script>
   import { onMount } from 'svelte';
-  import { api } from '$lib/api.js';
-  import { prefs } from '$lib/prefs.js';
+  import { api } from '#lib/api.js';
+  import { prefs } from '#lib/prefs.js';
   import { toast } from 'svelte-sonner';
-  import PageHeader from '$lib/PageHeader.svelte';
+  import PageHeader from '#lib/PageHeader.svelte';
   import Copy from '@lucide/svelte/icons/copy';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
 

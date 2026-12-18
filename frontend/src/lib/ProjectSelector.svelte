@@ -1,8 +1,8 @@
 <script>
   import { onMount } from 'svelte';
-  import { api } from '$lib/api.js';
-  import { GLOBAL_PROJECT } from '$lib/colors.js';
-  import { prefs } from '$lib/prefs.js';
+  import { api } from '#lib/api.js';
+  import { GLOBAL_PROJECT } from '#lib/colors.js';
+  import { prefs } from '#lib/prefs.js';
   import Check from '@lucide/svelte/icons/check';
 
   let projects = $state([]);

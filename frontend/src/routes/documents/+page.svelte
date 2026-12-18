@@ -1,10 +1,10 @@
 <script>
   import { onMount } from 'svelte';
-  import { api } from '$lib/api.js';
-  import { prefs } from '$lib/prefs.js';
+  import { api } from '#lib/api.js';
+  import { prefs } from '#lib/prefs.js';
   import { toast } from 'svelte-sonner';
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import PageHeader from '$lib/PageHeader.svelte';
+  import PageHeader from '#lib/PageHeader.svelte';
   import Plus from '@lucide/svelte/icons/plus';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
 

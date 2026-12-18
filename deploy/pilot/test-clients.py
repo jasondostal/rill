@@ -43,27 +43,34 @@ def fixture(image):
             try:
                 ready("http://" + docker("port", db, "8000/tcp"))
                 args = ["--network", name, "-p", "127.0.0.1::8080", "--memory=1g",
-                        "-v", tmp + ":/data", "-e", "RILL_DATA_DIR=/data", "-e", "RILL_AUTH_MODE=local"]
+                        "-e", "RILL_DATA_DIR=/app", "-e", "RILL_AUTH_MODE=local"]
                 for prefix, scheme in [("SURREAL_", "ws"), ("RILL_SURREAL_", "http")]:
                     for key, value in dict(URL=scheme + "://db:8000", USER="root",
                                            PASS=password, NS="fixture", DB="fixture").items():
                         args.extend(["-e", prefix + key + "=" + value])
+                # No host bind mounts. The runner and the image can use different UIDs.
+                client = Path(tmp) / "cli"
+                token = None
+
                 @contextlib.contextmanager
                 def launch(ranking=True):
+                    nonlocal token
                     flags = [] if ranking else ["-e", "RILL_LOCAL_RECALL_DIR="]
                     app = docker("run", "-d", *args, *flags, image)
                     try:
                         host = "http://" + docker("port", app, "8080/tcp")
                         ready(host)
-                        yield host, (Path(tmp) / "initial-admin-token").read_text().strip()
+                        if token is None:
+                            token = docker("exec", app, "cat", "/app/initial-admin-token")
+                            assert token
+                            docker("cp", app + ":/usr/local/bin/rill", str(client))
+                            client.chmod(0o700)
+                        yield host, token
                     except Exception:
                         print(docker("logs", "--tail", "8", app, stderr=subprocess.STDOUT))
                         raise
                     finally:
                         docker("rm", "-f", app)
-                client = Path(tmp) / "cli"
-                docker("run", "--rm", "--network", "none", "--entrypoint", "cp", "-v",
-                       tmp + ":/data", image, "/usr/local/bin/rill", "/data/cli")
                 yield launch, client
             finally:
                 docker("rm", "-f", db)
@@ -102,6 +109,9 @@ def check(launch, client, options):
                                       env={"RILL_HOST": host, "RILL_TOKEN": token})
 
     with launch() as (host, token):
+        server = rpc("initialize", {"protocolVersion": "2025-11-25"})["serverInfo"]
+        assert server["version"] == request("/health")["version"]
+        assert cli("--version").strip() == "rill version " + server["version"]
         assert not request("/api/memories")["memories"]
         assert not request("/api/entities")["entities"]
         tools = {t["name"]: t["inputSchema"] for t in rpc("tools/list", {})["tools"]}
@@ -143,8 +153,13 @@ def check(launch, client, options):
         cli("forget", saved)
         print("CLI passed. Capture, headers, read, pin, scope, follow-up, correction and forget.")
         response = request("/api/recall", {"query": "fixture lantern", "explain": True})
-        assert "local" in response["trace"]["candidates"], response["trace"]
-        assert not response["trace"].get("unavailable"), response["trace"]
+        trace = response["trace"]
+        if options.keyword:
+            # The stock image deliberately has no ranker or embedding credentials.
+            assert trace["candidates"]["keyword"] > 0 and "local" not in trace["candidates"], trace
+            assert trace["unavailable"] == ["semantic"], trace
+        else:
+            assert trace["candidates"]["local"] > 0 and not trace.get("unavailable"), trace
         assert response["memories"][0]["memory"] == raw and "summary" not in response["memories"][0]
         if options.swift:
             swift = docker("run", "-i", "--rm", "--network", "host", "--user", "1000:1000",
@@ -161,7 +176,7 @@ def check(launch, client, options):
         cli("forget", second)
         assert "Emerald kayak" not in cli("orient")
         assert "Emerald kayak" not in cli("recall", "kayak")
-        print("MCP passed. Single-field input, task briefing, keyword and local recall, correction, forget.")
+        print("MCP passed. Single-field input, task briefing, recall, correction, forget.")
     with launch(ranking=False) as (host, token):
         assert raw_id in cli("memories", "--json")
         cli("edit-memory", raw_id, "--memory", "Fallback lantern")
@@ -172,13 +187,15 @@ def check(launch, client, options):
         assert "Navigation beacon" in cli("memories")
         cli("forget", raw_id)
         assert raw_id not in cli("memories", "--json")
-        print("Passed worker shutdown, writes in keyword mode and re-enabling ranking.")
+        print("Passed restarts and keyword writes." if options.keyword else
+              "Passed worker shutdown, writes in keyword mode and re-enabling ranking.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
     parser.add_argument("--swift", type=Path, help="Linux sidecar check executable")
+    parser.add_argument("--keyword", action="store_true", help="Check the stock image without local models")
     parser.add_argument("--web", action="store_true")
     opts = parser.parse_args()
     with fixture(opts.image) as instance:

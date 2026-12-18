@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/jasondostal/rill/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -15,8 +16,9 @@ import (
 // main.go BEFORE Cobra runs.
 func BuildCommands() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "rill",
-		Short: "Capture notes and look up evidence in Rill",
+		Use:     "rill",
+		Version: version.Current,
+		Short:   "Capture notes and look up evidence in Rill",
 		Long: `Rill stores notes in your own words. Use RILL_HOST for the server
 base URL and RILL_TOKEN for your personal access token.
 

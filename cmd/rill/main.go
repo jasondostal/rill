@@ -59,7 +59,7 @@ func main() {
 		syscall.SIGINT, syscall.SIGTERM)
 	defer cancelRoot()
 
-	// Auth DB connection (SurrealDB WebSocket). Owns the auth tables only.
+	// The WebSocket connection applies the shared schema and serves auth and documents.
 	cfg := db.ConfigFromEnv()
 	database, err := db.Connect(cfg)
 	if err != nil {
@@ -73,11 +73,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Memory store — the intentional-memory backbone. Talks to the same
-	// SurrealDB the auth tables live in (RILL_SURREAL_URL, default
-	// http://127.0.0.1:8001, ns=rill, db=main). The single canonical schema
-	// (internal/db/schema.surql, embedded) is applied idempotently on boot by
-	// SetupSchema — memory, entities, edges, version_is, and auth/oauth.
+	// Memory and settings use RILL_SURREAL_* over HTTP. They need to
+	// address the same namespace and database as the WebSocket connection.
 	// Runtime settings service — resolves config from env > DB > default and
 	// backs the settings UI. Init loads any stored overrides (best-effort).
 	settings.Init(rootCtx)
@@ -112,9 +109,10 @@ func main() {
 	}
 	authMgr := auth.NewManager(database, auth.Mode(mode))
 
-	// Footgun guard for misconfigured local mode on non-loopback bind.
-	if mode == "local" && os.Getenv("RILL_BIND") != "127.0.0.1" && os.Getenv("RILL_BIND") != "localhost" {
-		rilllog.Logger().Warn("auth: RILL_AUTH_MODE=local but server is bound to all interfaces — /setup will be unusable from remote clients without RILL_AUTH_MODE=sso + proxy headers")
+	// A published Docker port is forwarded through the bridge, so setup
+	// requests from the host may arrive with a non-loopback source address.
+	if mode == "local" && os.Getenv("RILL_ALLOW_REMOTE_SETUP") == "1" {
+		rilllog.Logger().Warn("auth: first-account setup accepts remote connections. Keep the server private during registration and remove RILL_ALLOW_REMOTE_SETUP afterwards.")
 	}
 
 	// OIDC (optional).

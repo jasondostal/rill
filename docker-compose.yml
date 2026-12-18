@@ -17,12 +17,12 @@ services:
     restart: "no"
 
   surrealdb:
-    image: surrealdb/surrealdb:v3.2.5
+    image: surrealdb/surrealdb:v3.3.5
     # Bind to loopback only. Rill talks to SurrealDB over the compose network
     # via the "surrealdb" service hostname, so 0.0.0.0 exposure was unnecessary
     # and let anyone on the LAN open a websocket to the root account.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${SURREAL_PORT:-8000}:8000"
     restart: unless-stopped
     # Memory: SurrealDB holds the HNSW vector index in RAM plus a working set of
     # query results. 4 GB is comfortable for a corpus on the order of 10k blobs;
@@ -33,7 +33,7 @@ services:
     command:
       - start
       - --log
-      - trace
+      - info
       - --user
       - ${SURREAL_USER:?SURREAL_USER must be set}
       - --pass
@@ -53,29 +53,31 @@ services:
   rill:
     build: .
     # Default sub-command "serve" comes from Dockerfile CMD; no override needed.
-    # SWAG fronts rill on the host, so bind to loopback only — no public LAN
-    # exposure on the rill port itself.
+    # Serve locally. A reverse proxy can provide external access.
     ports:
       - "127.0.0.1:${RILL_PORT:-9090}:8080"
     restart: unless-stopped
-    # Memory: rill itself is fairly lean (Go runtime + small caches), but the
-    # extraction sweep can hold multiple in-flight LLM response buffers. 1 GB
-    # is comfortable; bump if the sweep concurrency goes higher.
+    # Leave headroom for an optional local ranking worker.
     mem_limit: ${RILL_MEM_LIMIT:-1g}
     mem_reservation: ${RILL_MEM_RESERVATION:-256m}
     environment:
       - RILL_PORT=8080
       - RILL_AUTH_MODE=${RILL_AUTH_MODE:-local}
       - RILL_DATA_DIR=/var/lib/rill
+      - RILL_ALLOW_REMOTE_SETUP=${RILL_ALLOW_REMOTE_SETUP:-0}
       # rill keeps two SurrealDB connections at the same server: a WebSocket one
       # (SURREAL_URL) for schema/auth, and the HTTP /sql endpoint (RILL_SURREAL_*)
       # for the memory store. SurrealDB serves both protocols on the same port,
       # so both point at the "surrealdb" service. Omitting RILL_SURREAL_URL makes
       # the store fall back to 127.0.0.1:8001 and crash-loop inside the container.
       - SURREAL_URL=ws://surrealdb:8000
+      - SURREAL_NS=${SURREAL_NS:-rill}
+      - SURREAL_DB=${SURREAL_DB:-rill}
       - SURREAL_USER=${SURREAL_USER:?SURREAL_USER must be set}
       - SURREAL_PASS=${SURREAL_PASS:?SURREAL_PASS must be set}
       - RILL_SURREAL_URL=http://surrealdb:8000
+      - RILL_SURREAL_NS=${SURREAL_NS:-rill}
+      - RILL_SURREAL_DB=${SURREAL_DB:-rill}
       - RILL_SURREAL_USER=${SURREAL_USER:?SURREAL_USER must be set}
       - RILL_SURREAL_PASS=${SURREAL_PASS:?SURREAL_PASS must be set}
     volumes:

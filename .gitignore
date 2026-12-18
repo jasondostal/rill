@@ -59,12 +59,22 @@ internal/server/webui/*
 .env.local
 .env.*.local
 
+# Local replay data, worker artifacts and Python caches
+__pycache__/
+*.pyc
+*.onnx
+*.sqlite*
+*.jsonl
+*.surql.gz
+/sidecar/.build/
+/sidecar/*.app/
+
 # Logs
 *.log
 
 # Playwright
-/test-results/
-/playwright-report/
+test-results/
+playwright-report/
 /playwright/.cache/
 
 # Docker (dev)

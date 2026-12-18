@@ -1,5 +1,5 @@
 <script>
-  import { GLOBAL_PROJECT } from '$lib/colors.js';
+  import { GLOBAL_PROJECT } from '#lib/colors.js';
   let { name } = $props();
   let isGlobal = $derived(name === GLOBAL_PROJECT || !name);
   let label = $derived(name || GLOBAL_PROJECT);

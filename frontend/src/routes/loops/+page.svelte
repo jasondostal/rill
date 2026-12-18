@@ -4,9 +4,9 @@
   // to a date, or open the memory behind it. Not a task tracker: no status, no
   // assignee, no priority.
   import { onMount } from 'svelte';
-  import { api } from '$lib/api.js';
-  import PageHeader from '$lib/PageHeader.svelte';
-  import ProjectChip from '$lib/components/ProjectChip.svelte';
+  import { api } from '#lib/api.js';
+  import PageHeader from '#lib/PageHeader.svelte';
+  import ProjectChip from '#lib/components/ProjectChip.svelte';
   import { toast } from 'svelte-sonner';
   import Check from '@lucide/svelte/icons/check';
   import Clock from '@lucide/svelte/icons/clock';

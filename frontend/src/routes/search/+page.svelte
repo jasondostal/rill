@@ -1,11 +1,11 @@
 <script>
   import { onMount } from 'svelte';
-  import { api } from '$lib/api.js';
-  import { prefs } from '$lib/prefs.js';
-  import PageHeader from '$lib/PageHeader.svelte';
+  import { api } from '#lib/api.js';
+  import { prefs } from '#lib/prefs.js';
+  import PageHeader from '#lib/PageHeader.svelte';
   import Star from '@lucide/svelte/icons/star';
 
-  import { KINDS } from '$lib/colors.js';
+  import { KINDS } from '#lib/colors.js';
 
   let strategy = $state('auto');
   let query = $state('');

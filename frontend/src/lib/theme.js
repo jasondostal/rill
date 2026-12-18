@@ -3,7 +3,7 @@
 // var(--token) only; never a literal. This is the SvelteKit port of the
 // Claude Design prototype's theme.jsx — same tokens, same math.
 
-import { prefs } from '$lib/prefs.js';
+import { prefs } from '#lib/prefs.js';
 
 /** Build an oklch() string. h wraps to [0,360); a is optional alpha. */
 export function ok(l, c, h, a) {
@@ -139,7 +139,7 @@ export function saveTheme(t) {
   prefs.theme = t;
   applyTheme(t);
   if (typeof window !== 'undefined') {
-    import('$lib/api.js')
+    import('#lib/api.js')
       .then(({ api }) => api.updateSetting('appearance.theme', JSON.stringify(t)))
       .catch(() => {});
   }

@@ -3,18 +3,18 @@
   // donut, by-project bars, a 90-day activity heatmap, and a recent feed. All
   // data comes from /api/stats; handles loading / empty / error / data.
   import { onMount } from 'svelte';
-  import PageHeader from '$lib/PageHeader.svelte';
-  import StatCard from '$lib/components/StatCard.svelte';
-  import KindBadge from '$lib/components/KindBadge.svelte';
-  import ProjectChip from '$lib/components/ProjectChip.svelte';
-  import Legend from '$lib/components/Legend.svelte';
-  import Donut from '$lib/components/charts/Donut.svelte';
-  import StackedArea from '$lib/components/charts/StackedArea.svelte';
-  import Bars from '$lib/components/charts/Bars.svelte';
-  import Heatmap from '$lib/components/charts/Heatmap.svelte';
-  import Sparkline from '$lib/components/charts/Sparkline.svelte';
-  import { KINDS, projectColor } from '$lib/colors.js';
-  import { api } from '$lib/api.js';
+  import PageHeader from '#lib/PageHeader.svelte';
+  import StatCard from '#lib/components/StatCard.svelte';
+  import KindBadge from '#lib/components/KindBadge.svelte';
+  import ProjectChip from '#lib/components/ProjectChip.svelte';
+  import Legend from '#lib/components/Legend.svelte';
+  import Donut from '#lib/components/charts/Donut.svelte';
+  import StackedArea from '#lib/components/charts/StackedArea.svelte';
+  import Bars from '#lib/components/charts/Bars.svelte';
+  import Heatmap from '#lib/components/charts/Heatmap.svelte';
+  import Sparkline from '#lib/components/charts/Sparkline.svelte';
+  import { KINDS, projectColor } from '#lib/colors.js';
+  import { api } from '#lib/api.js';
   import Brain from '@lucide/svelte/icons/brain';
 
   let range = $state('90d');

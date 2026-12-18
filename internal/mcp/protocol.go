@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/jasondostal/rill/internal/version"
 )
 
 // Rill serves both per-request MCP and clients using the initialize handshake.
@@ -18,7 +20,7 @@ const (
 var supportedVersions = []string{statelessVersion, latestHandshake, "2025-06-18", "2025-03-26", "2024-11-05"}
 
 func serverInfo() map[string]string {
-	return map[string]string{"name": "rill", "version": "0.5.3"}
+	return map[string]string{"name": "rill", "version": version.Current}
 }
 
 func capabilities() map[string]any {

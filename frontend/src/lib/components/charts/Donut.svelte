@@ -1,9 +1,9 @@
 <script>
   // segments: [{ value, color }]. color is any CSS color (use var(--k-*)).
   let { segments = [], size = 168, thickness = 22, centerLabel = null, centerSub = '' } = $props();
-  const cx = size / 2, cy = size / 2;
-  const r = (size - thickness) / 2;
-  const C = 2 * Math.PI * r;
+  const cx = $derived(size / 2), cy = $derived(size / 2);
+  const r = $derived((size - thickness) / 2);
+  const C = $derived(2 * Math.PI * r);
 
   let arcs = $derived.by(() => {
     const total = segments.reduce((a, s) => a + s.value, 0) || 1;

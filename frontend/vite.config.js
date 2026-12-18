@@ -1,3 +1,4 @@
+import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
@@ -14,7 +15,10 @@ const devUsername = process.env.RILL_DEV_USERNAME;
 
 export default defineConfig({
   plugins: [
-    sveltekit(),
+    sveltekit({
+      // The Go server supplies the API and returns this SPA shell for deep links.
+      adapter: adapter({ fallback: 'index.html' })
+    }),
     tailwindcss()
   ],
   server: {

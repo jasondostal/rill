@@ -1,10 +1,4 @@
-// SPA mode. We're not using SvelteKit's server-side rendering — all dynamic
-// data comes from Go's /api/* endpoints at runtime. Prerender produces a
-// single index.html shell that's embedded in the Go binary; ssr off keeps
-// the build deterministic and the runtime simple.
-//
-// Trust mode is the same as production: the user is authenticated by the
-// reverse proxy / SSO before the SPA even loads, then bearer/session
-// continues from there. No SvelteKit-side auth.
-export const prerender = true;
+// Rill serves a single static shell and loads page data from the Go API.
+// Keep every route on the same HTML file and content security policy.
 export const ssr = false;
+export const prerender = false;

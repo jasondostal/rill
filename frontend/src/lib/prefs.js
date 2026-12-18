@@ -34,7 +34,7 @@ export const prefs = {
   get memoriesTypeFilter() { return load().memoriesTypeFilter || ''; },
   set memoriesTypeFilter(v) { const p = load(); p.memoriesTypeFilter = v; save(p); },
 
-  // Live OKLCH theme (knobs object — see $lib/theme.js). null = use default.
+  // Live OKLCH theme (knobs object — see #lib/theme.js). null = use default.
   get theme() { return load().theme || null; },
   set theme(v) { const p = load(); p.theme = v; save(p); },
 };
