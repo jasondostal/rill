@@ -4,7 +4,7 @@ The server accepts `{"memory":"the original words"}` from MCP and REST. The CLI,
 
 ## Build the local search image
 
-Use Linux amd64, Go, Node.js, Docker and Python 3.12. Follow the [model export instructions](../../experiments/recall/README.md#try-the-local-models) to create `embed.json`, `embed.onnx`, `rank.json` and `rank.onnx` in a private model directory. Use a separate runtime virtual environment so the export tools stay outside the deployment. Run from the repository root.
+Use Linux amd64, Go 1.26.12 or newer, Node.js 22.17 or newer, Docker and Python 3.12. Follow the [model export instructions](../../experiments/recall/README.md#try-the-local-models) to create `embed.json`, `embed.onnx`, `rank.json` and `rank.onnx` in a private model directory. Use a separate runtime virtual environment so the export tools stay outside the deployment. Run from the repository root.
 
 ```sh
 python3.12 -m venv "$HOME/.venvs/rill-worker"
@@ -19,7 +19,7 @@ The image contains the static server, embedded web app, Python worker and local 
 
 ## Check the clients
 
-Use a disposable fixture. The tests create a private database, serve the application on loopback and remove the containers on exit. The Linux fixture uses UID 1000 for the writable bind mount. Run as that user with access to Docker.
+Use a disposable fixture. The tests create a private database, serve the application on loopback and remove the containers on exit. Run as a user with access to Docker. Use `--keyword` with a standard image to check keyword search without the local worker.
 
 ```sh
 python3 deploy/pilot/test-clients.py rill:pilot

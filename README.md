@@ -14,66 +14,27 @@ Rill gives your agents a memory that survives between sessions — one place for
 
 ![Rill dashboard — memory growth over time, totals for memories, entities, documents and relations, and a breakdown by memory kind](docs/images/dashboard.png)
 
-## Quick Start
+## Quick start
 
-This branch uses one string for capture. Run `python3 scripts/test-capture.py` to try the CLI and MCP with a temporary database. You need Docker, Go and Python 3. See the [pilot guide](deploy/pilot/README.md) for the build with local semantic search.
+**Upgrading from 0.5.x?** The capture contract has changed. [Check the database settings, back up the data and update clients together](docs/DEPLOY.md#upgrade). Existing memories stay readable.
 
-For development, start a **disposable** database and server from this checkout. The database below lives in memory and loses its contents on exit. Use separate credentials and storage for a persistent instance.
+For a new local installation, copy `.env.example` to `.env` and set a unique `SURREAL_PASS`. Keep the default loopback bindings. On a private host, run the following command to build the server and enable initial registration through the Docker bridge.
 
-```bash
-# Terminal 1
-surreal start --bind 127.0.0.1:8000 --user root --pass root memory
-
-# Terminal 2
-go build -o rill ./cmd/rill
-export RILL_PORT=9090 RILL_BIND=127.0.0.1 RILL_AUTH_MODE=local
-export SURREAL_DB=rill RILL_SURREAL_DB=rill RILL_SURREAL_URL=http://127.0.0.1:8000
-export RILL_DATA_DIR="$(mktemp -d)"
-./rill serve
-
-# Terminal 3
-cd frontend && npm ci && npm run dev
+```sh
+RILL_ALLOW_REMOTE_SETUP=1 docker compose up -d --build --wait
 ```
 
-Open http://localhost:5173/ for the web UI. The server writes the first bootstrap token to `initial-admin-token` in its data directory. Use a personal token for ongoing access.
+Create the first administrator at [localhost setup](http://127.0.0.1:9090/setup). Then run `docker compose up -d --no-deps --wait rill` to restore the setup restriction. Sign in and issue a personal token in Settings. See the [deployment guide](docs/DEPLOY.md) for proxy configuration, authentication and data storage.
 
-### Docker Compose
+The standard build includes the web app, keyword search and graph traversal. The [local ranking build](deploy/pilot/README.md) adds semantic search without a provider key. The server never sends notes to a generative model on capture or recall.
 
-For a local, disposable demo, use this file in the checkout root. The root Dockerfile embeds the web UI and uses keyword search by default. Replace the demo credentials before connecting any persistent store.
-
-```yaml
-services:
-  surrealdb:
-    image: surrealdb/surrealdb:v3.3.5
-    command: start --bind 0.0.0.0:8000 --user root --pass root memory
-    healthcheck:
-      test: ["CMD", "/surreal", "is-ready", "--endpoint", "ws://localhost:8000"]
-      interval: 5s
-      retries: 5
-
-  rill:
-    image: rill:local
-    build: .
-    ports: ["127.0.0.1:8080:8080"]
-    environment:
-      RILL_PORT: "8080"
-      RILL_AUTH_MODE: local
-      SURREAL_URL: ws://surrealdb:8000
-      SURREAL_DB: rill
-      RILL_SURREAL_URL: http://surrealdb:8000
-      RILL_SURREAL_DB: rill
-    depends_on:
-      surrealdb:
-        condition: service_healthy
-```
-
-Run `docker compose up -d --build`. Get the initial token with `export RILL_TOKEN="$(docker compose exec -T rill cat /app/initial-admin-token)"` and set `RILL_HOST=http://127.0.0.1:8080`.
+To try the capture API without a persistent installation, run `python3 scripts/test-capture.py` from the checkout. It needs Docker, Python 3 and Go 1.26.12 or newer. For local UI development, run `npm ci && npm run dev` in `frontend` with a server listening on port 9090.
 
 ## Using Rill
 
 **Web UI** — capture, search and edit notes, inspect linked entities and manage follow-ups. Press Cmd-K or Ctrl-K to search across memories.
 
-**CLI** — set `RILL_HOST` and `RILL_TOKEN` in the client environment.
+**CLI** — build with `go build -o rill ./cmd/rill` and put the binary on your path. Set `RILL_HOST=http://127.0.0.1:9090` and `RILL_TOKEN` in the client environment.
 
 ```bash
 rill remember --project atlas "For Atlas exports we picked CSV because the importers already accept it."
@@ -112,7 +73,7 @@ Manage tokens via the web UI at `/settings`. See [DEPLOY.md](docs/DEPLOY.md) for
 | Frontend | SvelteKit 2 | Dark theme, OKLCH colors, instant HMR |
 | Auth | Bearer tokens + RILL_AUTH_MODE | PATs for agents, local login or SSO for humans |
 
-Rill ranks memories using full-text search, optional vector similarity and links in the entity graph. Run `rill recall "your question" --explain` to see which signals contributed to each result. The [free-form capture experiment](docs/freeform-capture.md) also uses citations from reviewed findings and presents interpretations separately from the original notes.
+Rill ranks memories using full-text search, optional vector similarity and links in the entity graph. Run `rill recall "your question" --explain` to see which signals contributed to each result. The [capture and retrieval guide](docs/freeform-capture.md) also uses citations from reviewed findings and presents interpretations separately from the original notes.
 
 ## Documentation
 

@@ -4,6 +4,24 @@ All notable changes to Rill are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Breaking changes
+
+- `remember` on MCP and REST now accepts only `{"memory":"…"}`. Upgrade the CLI, web app and macOS sidecar at the same time. Reconnect agents to refresh their tools.
+- Old records remain readable. New notes keep the original text and a history of corrections. Back up the database and check the [upgrade guide](docs/DEPLOY.md#upgrade) before migrating.
+
+### Added
+
+- Task-specific Orient briefings, literal and keyword search, graph traversal with reciprocal rank fusion, and optional local semantic ranking.
+- Explicit follow-ups, project-scoped notes, dated replay and a review step for interpretations that cite their sources.
+- Packaged client tests for the CLI, MCP and web app, plus a macOS sidecar build check.
+
+### Fixed
+
+- Compose now uses the same namespace and database for auth, documents and memories. New application volumes are writable by the container user.
+- The release workflow tests the packaged image before publishing. Pull requests and scheduled scans do not update published tags.
+
 ## [0.5.3] — MCP discovery
 
 ### Fixed

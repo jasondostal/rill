@@ -1,5 +1,13 @@
 # Roadmap
 
+## Current work
+
+- Evaluate automatic recall and task briefings on fresh questions, including changing preferences and unrelated tasks.
+- Review proposed findings against the source notes before publishing them.
+- Add a web graph explorer that shows the evidence for a connection and how it changed over time.
+
+The milestones below describe earlier versions. See the [current interface](README.md#using-rill) for supported features.
+
 ## Phase 0: Project Scaffold ✅
 - [x] Go module, project structure, ARCHITECTURE.md
 - [x] Docker Compose with SurrealDB
@@ -28,7 +36,6 @@
 - [x] SvelteKit scaffold, dark theme, OKLCH color system
 - [x] Memory browser — search, filters, sort, card/dense views, detail sheet
 - [x] Dashboard — memory growth sparkline, stats strip, dream status
-- [x] Explore — entity/memory graph visualizer with toggle
 - [x] Clusters — labeled group browser with LLM cluster titles
 - [x] Document manager UI
 - [x] Settings page — PAT management, preferences, environment
@@ -49,7 +56,3 @@
 - [x] Bearer token auth via RILL_TOKEN
 - [x] Remote server via RILL_HOST
 - [x] Cross-compiled for macOS arm64 + Linux amd64
-
----
-
-**Status: 27/29 tasks complete.** Two remaining: bulk import tooling (with verified entity dedup) and UI audit pass.
