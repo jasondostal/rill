@@ -16,87 +16,77 @@ Rill gives your agents a memory that survives between sessions — one place for
 
 ## Quick Start
 
+This branch uses one string for capture. Run `python3 scripts/test-capture.py` to try the CLI and MCP with a temporary database. You need Docker, Go and Python 3. See the [pilot guide](deploy/pilot/README.md) for the build with local semantic search.
+
+For development, start a **disposable** database and server from this checkout. The database below lives in memory and loses its contents on exit. Use separate credentials and storage for a persistent instance.
+
 ```bash
-# Start SurrealDB
-surreal start --user root --pass root surrealkv://data
+# Terminal 1
+surreal start --bind 127.0.0.1:8000 --user root --pass root memory
 
-# Build and run Rill
-git clone https://github.com/jasondostal/rill.git
-cd rill
+# Terminal 2
 go build -o rill ./cmd/rill
-RILL_PORT=8080 ./rill serve
+export RILL_PORT=9090 RILL_BIND=127.0.0.1 RILL_AUTH_MODE=local
+export SURREAL_DB=rill RILL_SURREAL_DB=rill RILL_SURREAL_URL=http://127.0.0.1:8000
+export RILL_DATA_DIR="$(mktemp -d)"
+./rill serve
 
-# Frontend (separate terminal, optional)
-cd frontend && npm install && npm run dev -- --host
+# Terminal 3
+cd frontend && npm ci && npm run dev
 ```
 
-Open http://localhost:5173/ — dashboard with memory growth chart, stats, and curation status.
+Open http://localhost:5173/ for the web UI. The server writes the first bootstrap token to `initial-admin-token` in its data directory. Use a personal token for ongoing access.
 
 ### Docker Compose
+
+For a local, disposable demo, use this file in the checkout root. The root Dockerfile embeds the web UI and uses keyword search by default. Replace the demo credentials before connecting any persistent store.
 
 ```yaml
 services:
   surrealdb:
-    image: surrealdb/surrealdb:v3.2.5
-    ports: ["8000:8000"]
-    command: start --user root --pass root surrealkv://data
-    volumes: [surreal_data:/data]
+    image: surrealdb/surrealdb:v3.3.5
+    command: start --bind 0.0.0.0:8000 --user root --pass root memory
     healthcheck:
       test: ["CMD", "/surreal", "is-ready", "--endpoint", "ws://localhost:8000"]
       interval: 5s
       retries: 5
 
   rill:
-    image: ghcr.io/jasondostal/rill:latest
-    ports: ["8080:8080"]
+    image: rill:local
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
     environment:
-      - RILL_PORT=8080
-      - SURREAL_URL=ws://surrealdb:8000
-      - SURREAL_USER=root
-      - SURREAL_PASS=root
+      RILL_PORT: "8080"
+      RILL_AUTH_MODE: local
+      SURREAL_URL: ws://surrealdb:8000
+      SURREAL_DB: rill
+      RILL_SURREAL_URL: http://surrealdb:8000
+      RILL_SURREAL_DB: rill
     depends_on:
       surrealdb:
         condition: service_healthy
-
-volumes:
-  surreal_data:
 ```
+
+Run `docker compose up -d --build`. Get the initial token with `export RILL_TOKEN="$(docker compose exec -T rill cat /app/initial-admin-token)"` and set `RILL_HOST=http://127.0.0.1:8080`.
+
+## Using Rill
+
+**Web UI** — capture, search and edit notes, inspect linked entities and manage follow-ups. Press Cmd-K or Ctrl-K to search across memories.
+
+**CLI** — set `RILL_HOST` and `RILL_TOKEN` in the client environment.
 
 ```bash
-docker compose up -d
-# First boot creates a default admin token — check logs:
-docker compose logs rill | grep "default token created"
+rill remember --project atlas "For Atlas exports we picked CSV because the importers already accept it."
+rill orient --project atlas --task "Implement the export format"
+rill recall "Why CSV?" --explain
+rill recall "Atlas exports" --strategy literal
 ```
 
-## The experience
+The CLI also accepts a file or standard input. Use `--text` to preserve a literal JSON document as note text. Use `rill edit-memory <id> --open` to track a follow-up. Older records retain their original fields. New notes support wording corrections and keep the original text.
 
-**Web UI** — browse, search, and filter every memory; open any one to read, edit, or delete it inline. An Explore view renders the entity/memory graph so you can see how things connect. Cmd-K opens a global command palette with inline search, and the whole app is keyboard-first (↑↓/j/k to move, Enter to open, Esc to close). Dark-first with a live-tunable OKLCH theme system.
+**[Mac sidecar](sidecar/README.md)** — open the menu-bar app with ⌥Space and save with ⌘↵. The app uses the same REST contract as the CLI and web UI.
 
-**CLI** — a single authenticated binary for the terminal:
-
-```bash
-go build -o rill ./cmd/rill
-
-export RILL_HOST=https://rill.example.com   # or http://localhost:8080
-export RILL_TOKEN=rill_your_token_here
-
-rill orient                                    # the rendered orient blob
-rill recall "architecture decisions" --k 5
-rill entities --type project
-echo '{"kind":"decision","summary":"Deployed Rill to production",
-       "project":"rill","author":"me"}' | rill remember
-```
-
-Memory tooling reaches full parity across the CLI, MCP, and REST surfaces —
-anything an agent can do over MCP (`remember`, `recall`, `merge-entity`,
-`set-version`, `doc-put`, …) has a `rill` subcommand and a REST route. Run
-`rill --help` for the full list; tokens are managed in the web UI at `/settings`.
-
-**macOS sidecar** — a native menu-bar companion (SwiftUI) for fast capture. Jot a memory, pick a kind, and save with ⌘↵ without leaving what you're doing; recent memories stay a glance away. It talks to the same REST API as the CLI.
-
-<img src="docs/images/sidecar.png" alt="Rill macOS menu-bar sidecar — a capture box with memory-kind chips and a list of recent memories" width="360">
-
-**MCP server** — drop Rill into any MCP client (Claude Desktop, LM Studio, etc.) and your agents read and write the same memory:
+**MCP server** — connect an agent using the following configuration. Reconnect existing clients so they discover the new tools. The entire input to `remember` is `{"memory":"…"}`. See the [capture and retrieval guide](docs/freeform-capture.md) for examples.
 
 ```json
 {
@@ -111,18 +101,18 @@ anything an agent can do over MCP (`remember`, `recall`, `merge-entity`,
 }
 ```
 
-A default admin token is printed to server logs on first start. Manage tokens via the web UI at `/settings`. See [DEPLOY.md](docs/DEPLOY.md) for auth modes, proxy setup, and recovery procedures.
+Manage tokens via the web UI at `/settings`. See [DEPLOY.md](docs/DEPLOY.md) for auth modes, proxy setup, and recovery procedures.
 
 ## Architecture
 
 | Layer | Choice | Why |
 |-------|--------|-----|
 | Language | Go 1.26 | Single binary, fast concurrency, small footprint |
-| Database | SurrealDB 3.0 | Documents + graph + vectors in one engine |
+| Database | SurrealDB 3.3.5 | Documents + graph + vectors in one engine |
 | Frontend | SvelteKit 2 | Dark theme, OKLCH colors, instant HMR |
 | Auth | Bearer tokens + RILL_AUTH_MODE | PATs for agents, local login or SSO for humans |
 
-Under the hood, Rill stores each memory alongside the entities it mentions and links them into a graph; retrieval fuses vector similarity with full-text search, and a background curation pass clusters, dedups, and ages memories over time. You don't have to think about any of it — you store and search; Rill keeps the graph coherent.
+Rill ranks memories using full-text search, optional vector similarity and links in the entity graph. Run `rill recall "your question" --explain` to see which signals contributed to each result. The [free-form capture experiment](docs/freeform-capture.md) also uses citations from reviewed findings and presents interpretations separately from the original notes.
 
 ## Documentation
 

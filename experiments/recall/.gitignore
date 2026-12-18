@@ -1,0 +1,13 @@
+.venv/
+.runtime/
+models/
+__pycache__/
+.ruff_cache/
+*.pyc
+*.onnx
+*.db*
+*.sqlite*
+*.jsonl
+*.npy
+*.npz
+*.json

@@ -29,7 +29,6 @@ struct EmptyState: View {
 				ForEach(examples, id: \.0) { ex in
 					Button {
 						state.draftText = ex.0
-						state.draftKind = ex.1
 					} label: {
 						HStack(spacing: 6) {
 							Circle().fill(t.kind(ex.1)).frame(width: 6, height: 6)
@@ -46,7 +45,7 @@ struct EmptyState: View {
 			}
 			.padding(.top, 4)
 
-			Mono("type @ to link a person or project", size: 10, color: t.textFaint).padding(.top, 2)
+			Mono("⌘↵ to save", size: 10, color: t.textFaint).padding(.top, 2)
 		}
 		.frame(maxWidth: .infinity).padding(.vertical, 22)
 	}

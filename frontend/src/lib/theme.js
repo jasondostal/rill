@@ -13,19 +13,19 @@ export function ok(l, c, h, a) {
   return a == null ? `oklch(${L} ${C} ${H})` : `oklch(${L} ${C} ${H} / ${a})`;
 }
 
-// Categorical hue anchors around the OKLCH wheel. The 7 memory kinds and 7
+// Categorical hue anchors around the OKLCH wheel. The memory kinds and 7
 // entity types each get a fixed hue; palette-rotate spins them together.
 export const KIND_HUES = {
   decision: 85, preference: 330, insight: 195, procedure: 255,
-  fact: 150, identity: 300, rule: 30, idea: 110,
+  fact: 150, identity: 300, rule: 30, idea: 110, note: 225,
 };
 export const ENTITY_HUES = {
   person: 25, project: 255, tool: 150, organization: 300,
   place: 85, preference: 330, concept: 195,
 };
 
-// Canonical display order (matches the backend's ValidKinds / ValidEntityTypes).
-export const KINDS = ['decision', 'preference', 'insight', 'procedure', 'fact', 'identity', 'rule', 'idea'];
+// Canonical display order, including unclassified notes.
+export const KINDS = ['decision', 'preference', 'insight', 'procedure', 'fact', 'identity', 'rule', 'idea', 'note'];
 export const ENTITY_TYPES = ['person', 'project', 'tool', 'organization', 'place', 'preference', 'concept'];
 
 /** Write a fully-normalized theme param object onto :root. */

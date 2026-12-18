@@ -13,8 +13,11 @@ struct MemoryDetailView: View {
 
 	@State private var editing = false
 	@State private var editText = ""
+	@State private var saving = false
+	@State private var message: String?
+	@State private var detail: Memory?
 
-	private var memory: Memory { state.memory(byID: memoryID) ?? fallback }
+	private var memory: Memory { state.memory(byID: memoryID) ?? detail ?? fallback }
 
 	var body: some View {
 		let t = theme.tokens
@@ -23,6 +26,7 @@ struct MemoryDetailView: View {
 			Divider().overlay(t.border)
 			ScrollView {
 				VStack(alignment: .leading, spacing: 14) {
+					if let message { Text(message).foregroundColor(t.destructive) }
 					if editing { editor } else { readBody }
 				}
 				.padding(16)
@@ -31,7 +35,10 @@ struct MemoryDetailView: View {
 		.frame(minWidth: 380, minHeight: 320)
 		.background(t.bg)
 		.environment(\.colorScheme, t.isLight ? .light : .dark)
-		.onAppear { state.loadDetailIfNeeded(memoryID) }
+		.task(id: memoryID) {
+			do { detail = try await state.loadDetail(memoryID) }
+			catch { if !Task.isCancelled { message = error.localizedDescription } }
+		}
 	}
 
 	private var header: some View {
@@ -44,8 +51,10 @@ struct MemoryDetailView: View {
 				if let c = m.createdAt { Mono(String(c.prefix(19)).replacingOccurrences(of: "T", with: "  "), size: 9.5, color: t.textFaint) }
 			}
 			Spacer()
-			IconButton(system: m.pinned ? "star.fill" : "star") { Task { await state.togglePin(m) } }
-			IconButton(system: editing ? "xmark" : "pencil") { toggleEdit(m) }
+			IconButton(system: m.pinned == true ? "star.fill" : "star") { Task { await state.togglePin(m) } }
+			if m.canEdit {
+				IconButton(system: editing ? "xmark" : "pencil") { toggleEdit(m) }.disabled(saving)
+			}
 			IconButton(system: "trash") { state.forget(m); closeWindow() }
 		}
 		.padding(.horizontal, 16).padding(.vertical, 11)
@@ -56,14 +65,14 @@ struct MemoryDetailView: View {
 		let t = theme.tokens
 		let m = memory
 		return VStack(alignment: .leading, spacing: 14) {
-			Text(m.summary).font(.system(size: 16, weight: .medium)).foregroundColor(t.text)
+			Text(m.text).font(.system(size: 16, weight: .medium)).foregroundColor(t.text)
 				.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-			if let d = m.details, !d.isEmpty, d != m.summary {
+			if let d = m.details, !d.isEmpty, d != m.text {
 				Text(d).font(.system(size: 13.5)).foregroundColor(t.textDim)
 					.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
 					.lineSpacing(2)
 			}
-			if let ents = state.detailEntities[m.id], !ents.isEmpty {
+			if let ents = m.mentionedEntities ?? detail?.mentionedEntities, !ents.isEmpty {
 				VStack(alignment: .leading, spacing: 6) {
 					Mono("ENTITIES", size: 9, weight: .semibold, color: t.textFaint)
 					FlowWrap(ents) { EntityChip(entity: $0) }
@@ -88,24 +97,31 @@ struct MemoryDetailView: View {
 				Button("cancel") { editing = false }.buttonStyle(.plain)
 					.font(.system(size: 12)).foregroundColor(t.textDim)
 				Button {
-					let full = editText.trimmingCharacters(in: .whitespacesAndNewlines)
-					let summary = full.count > 600 ? String(full.prefix(597)) + "…" : full
-					Task { await state.saveEdit(memoryID, summary: summary, details: full); editing = false }
+					saving = true
+					message = nil
+					Task {
+						defer { saving = false }
+						do {
+							detail = try await state.saveEdit(memoryID, text: editText)
+							editing = false
+						} catch { message = error.localizedDescription }
+					}
 				} label: {
 					Text("save").font(.system(size: 12, weight: .semibold)).foregroundColor(t.accentFg)
 						.padding(.horizontal, 12).padding(.vertical, 5)
 						.background(RoundedRectangle(cornerRadius: 6).fill(t.accent))
 				}.buttonStyle(.plain)
+				.disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 			}
-		}
+		}.disabled(saving)
 	}
 
 	private func toggleEdit(_ m: Memory) {
-		if !editing { editText = m.details ?? m.summary }
+		if !editing { editText = m.text; message = nil }
 		editing.toggle()
 	}
 	private func metaLine(_ m: Memory) -> String {
-		var p = [m.kind]; if !m.author.isEmpty { p.append(m.author) }
+		var p = [m.kind]; if let author = m.author, !author.isEmpty { p.append(author) }
 		if let pr = m.project, !pr.isEmpty { p.append(pr) }
 		return p.joined(separator: "  ·  ")
 	}

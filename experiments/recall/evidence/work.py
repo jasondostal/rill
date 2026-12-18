@@ -1,0 +1,177 @@
+"""Short work briefings. Protect direct matches before adding other evidence."""
+
+import re
+from functools import cache
+
+from .candidates import (
+    adjacent,
+    additional_matches,
+    cover_missing,
+    include_version,
+    keep_direct,
+    later_candidate,
+    on_topic,
+    select,
+)
+from .history import milestones
+from .index import order, plausible
+from .search import PRIMARY, TASK_CHARS, TASK_HITS, dated_order, pack
+from .support import references_project, subjects
+from .terms import lexical, terms, tokens
+from .titles import add_naming, former_subject, named_release
+
+
+def sufficient(index, task, features):
+    """Avoid injecting weak matches. This gate never applies to explicit search.
+
+    The numeric cutoffs are experimental with these CPU models. Relative
+    rankings alone can be very high even on a completely unrelated question.
+    """
+    words = set(tokens(task))
+    subject = references_project(task, index.projects) or bool(subjects(index, task))
+    strong = any(len(topic & words) >= 4 for topic in index.topics)
+    if not plausible(index, task, features) and not (subject and strong):
+        return False
+    similarity = max(features["cos"].max(), features["head"].max())
+    if subject or strong or similarity >= 0.52:
+        return True
+    if not any(len(w) >= 4 and w not in index.vocabulary for w in words):
+        if len(words) <= 2 or similarity >= 0.40:
+            return True
+
+    # Plain notes need no project label. A shared name is useful evidence
+    # for finding them even if it never appeared in a project field.
+    top = [index.topics[j] & words for j in order(features["raw"], 5)]
+    for title in re.findall(r"\b[A-Z][A-Za-z0-9]{2,}\b", task):
+        if sum(title.lower() in group for group in top) >= 2:
+            return True
+    return features["raw"].max() >= 0.85 and sum(len(g) >= 2 for g in top) >= 2
+
+
+_QUESTION = re.compile(
+    r"^(?:who|what|when|where|which|how|why|can|are|is|do|does|did|will|has|have|should)\b|"
+    r"\b(?:current|currently|latest|status)\b|\?",
+    re.I,
+)
+
+
+def weak_question(index, task, features, ids, best):
+    """A common topic can mask a missing name in an unscoped question.
+
+    The scores are logits from the small local reranker, not probabilities.
+    Only apply the extra check to automatic context. Leave explicit search
+    and requests scoped by the caller alone.
+    """
+    if best >= 0:
+        return False
+    weak = best < -7
+    if weak and max(features["cos"].max(), features["head"].max()) < 0.45:
+        return True
+    if references_project(task, index.projects) or subjects(index, task):
+        return False
+    # A question can include ordinary action words missing from the
+    # notes, even when a phrase and the semantic match agree on its topic.
+    if not weak and max(features["cos"].max(), features["head"].max()) >= 0.55:
+        phrases = {term for term in terms(task) if isinstance(term, tuple)}
+        if any(index.topics[index.position[i]] & phrases for i in ids[:3]):
+            return False
+    present = set().union(*(tokens(index.notes[i].body) for i in ids))
+    # Pronouns beside an unfamiliar verb give little evidence of a name.
+    missing = {
+        w
+        for w in tokens(task)
+        if len(w) >= 4
+        and w not in {"these", "those", "them", "someone", "everyone"}
+        and not w.endswith(("self", "selves"))
+    } - present
+    if len(missing) < 2:
+        return False
+    words = re.findall(r"\b[A-Za-z][A-Za-z0-9]*\b", task)
+    for a, b in zip(words, words[1:]):
+        pair = {a.casefold(), b.casefold()}
+        if pair <= missing and (
+            weak or not pair <= index.vocabulary or a.istitle() and b.istitle()
+        ):
+            return True
+    return False
+
+
+def lead_answer(index, task, ids, features, scoped):
+    """Only reconsider the order of selected evidence on a direct question.
+
+    A project can have several similar filings. Apply the same date rule
+    as explicit search to this short list, without expanding the briefing.
+    """
+    if len(ids) < 2 or not _QUESTION.search(task) or len(tokens(task)) < 3:
+        return ids
+    scores = index.cross(task, ids)
+    if not scoped and weak_question(index, task, features, ids, max(scores.values())):
+        return []
+    ordered, _ = dated_order(index, task, ids, scores)
+    if not ordered or ordered[0] not in ids:
+        return ids
+    first = ordered[0]
+    return [first] + [i for i in ids if i != first]
+
+
+def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False):
+    task = task.strip()
+    if not task or len(task) > 2000:
+        raise ValueError("supply a task of 1 to 2000 characters")
+    if not index.ids:
+        return []
+    if index.model is None:
+        return pack(
+            index,
+            list(lexical(index.db, task)),
+            {},
+            min(k, PRIMARY),
+            budget,
+            briefing=True,
+        )
+    f = index.features(task)
+    naming = former_subject(index, task) if k >= PRIMARY else None
+    if not sufficient(index, task, f):
+        if not naming:
+            return []
+        return pack(index, *add_naming([], {}, naming), k, budget)
+    direct = [index.ids[j] for j in order(f["raw"], 32)]
+    neighbors = cache(adjacent)
+    pool, paths = select(index, direct, links, neighbors=neighbors)
+
+    def finish(ids, via):
+        ids, via = cover_missing(index, task, f["raw"], ids, via, unscoped=True)
+        return include_version(index, task, ids, via)
+
+    ids, via = finish(pool, paths)
+    if k >= PRIMARY and len(ids) > PRIMARY:
+        extra = later_candidate(
+            index, task, direct, pool, ids[:PRIMARY], neighbors=neighbors
+        )
+        if extra:
+            target, seed = extra
+            updated = pool[:3] + [target] + [i for i in pool[3:] if i != target]
+            ids, via = finish(updated, paths | {target: ("related later filing", seed)})
+        ids, via = keep_direct(index, task, f, direct, ids[:PRIMARY], via)
+    if k >= PRIMARY:
+        if not naming:
+            ids, via = named_release(index, task, direct, ids, via)
+            ids = lead_answer(index, task, ids, f, scoped)
+        # An outcome under the name in the request takes precedence over
+        # expanding that name to notes about the initial design.
+        if event := milestones(index, task, direct, ids, via):
+            ids, via = event
+        elif naming:
+            ids, via = add_naming(ids, via, naming)
+        if not event and len(ids) == PRIMARY and k > PRIMARY:
+            extra = additional_matches(index, f, direct, ids, k - PRIMARY)
+            if not scoped:
+                extra = on_topic(index, task, ids, extra)
+            via.update({i: ("additional match", None) for i in extra})
+            ids.extend(extra)
+        via = {
+            key: route
+            for key, route in via.items()
+            if route[1] is None or route[1] in ids
+        }
+    return pack(index, ids, via, k, budget, briefing=True)

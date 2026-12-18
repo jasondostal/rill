@@ -1,15 +1,19 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -19,7 +23,7 @@ import (
 // addMemoryCommands wires `rill ...` subcommands. Every command speaks REST
 // to the rill server using RILL_HOST + RILL_TOKEN. No direct SurrealDB access.
 func addMemoryCommands(root *cobra.Command) {
-	root.AddCommand(memRememberCmd())
+	root.AddCommand(memRememberCmd(), dreamCmd())
 	root.AddCommand(memOrientCmd())
 	root.AddCommand(memRecallCmd())
 	root.AddCommand(memPromoteCmd())
@@ -81,70 +85,56 @@ func memPingCmd() *cobra.Command {
 // ---- remember ----
 
 func memRememberCmd() *cobra.Command {
-	var fromFile string
+	var file, project, model string
+	var verbatim bool
 	cmd := &cobra.Command{
-		Use:   "remember",
-		Short: "Store an intentional memory (stdin = JSON payload)",
-		Long: `Reads a RememberPayload JSON from stdin (or --file) and POSTs it to
-/api/remember. The server:
-  1. Writes a memory row (summary capped at 500 chars; details unbounded).
-  2. Upserts each declared entity (bumps mention_count if existing).
-  3. Writes a mentions edge memory -> entity for each declared entity.
-  4. Writes each declared edge with consolidation rules.
-  5. Recomputes derived_card on every touched entity.
-  6. Marks orient_cache stale for global + project scope.
-
-STRICT: every edge endpoint must appear in entities[]. No auto-creation.
-
-Enums:
-  kind          decision | preference | insight | procedure | fact | identity | rule | idea
-  entity type   person | project | tool | organization | place | preference | concept
-  valence       positive | negative | neutral   (only when kind=preference / predicate=prefers)
-
-Full example payload:
-  {
-    "summary": "Alice prefers vim over emacs.",
-    "kind": "preference",
-    "author": "alice",
-    "project": "rill",
-    "tags": ["editor", "preference"],
-    "entities": [
-      {"name": "Alice Smith", "type": "person"},
-      {"name": "vim", "type": "tool"}
-    ],
-    "edges": [
-      {"subject": "Alice Smith", "subject_type": "person",
-       "predicate": "prefers",
-       "object": "vim", "object_type": "tool",
-       "valence": "positive"}
-    ]
-  }`,
+		Use:   "remember [note]",
+		Short: "Save a note from an argument, stdin or a file",
+		Long: "Send one note in its original wording. Use stdin or --file for private text.\n" +
+			"For JSON input use a single memory string. --text keeps JSON as literal text.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var raw []byte
 			var err error
-			if fromFile != "" {
-				// #nosec G304 -- fromFile is the --file CLI flag (operator-controlled).
-				raw, err = os.ReadFile(fromFile)
-			} else {
+			switch {
+			case len(args) > 0 && file != "":
+				return fmt.Errorf("choose either a note argument or --file")
+			case len(args) > 0:
+				raw = []byte(args[0])
+			case file != "":
+				// #nosec G304 -- explicitly supplied local input file.
+				raw, err = os.ReadFile(file)
+			default:
 				raw, err = io.ReadAll(cmd.InOrStdin())
 			}
 			if err != nil {
 				return err
 			}
-			var p memory.RememberPayload
-			if err := json.Unmarshal(raw, &p); err != nil {
-				return fmt.Errorf("parse payload: %w", err)
+			text := string(raw)
+			if !utf8.Valid(raw) || strings.TrimSpace(text) == "" {
+				return fmt.Errorf("expected a non-blank UTF-8 note")
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			if !verbatim && strings.HasPrefix(strings.TrimSpace(text), "{") && json.Valid(raw) {
+				text, err = memory.DecodeCapture(raw)
+				if err != nil {
+					return fmt.Errorf("%w (use --text to record literal JSON)", err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
-			var res memory.RememberResult
-			if err := newRESTClient().post(ctx, "/api/remember", p, &res); err != nil {
+			client := newRESTClient()
+			client.project, client.model = strings.TrimSpace(project), strings.TrimSpace(model)
+			var res memory.CaptureResult
+			if err := client.post(ctx, "/api/remember", map[string]string{"memory": text}, &res); err != nil {
 				return err
 			}
 			return writeJSON(cmd.OutOrStdout(), res)
 		},
 	}
-	cmd.Flags().StringVar(&fromFile, "file", "", "Read payload from file instead of stdin")
+	cmd.Flags().BoolVar(&verbatim, "text", false, "Preserve JSON as plain text")
+	cmd.Flags().StringVar(&file, "file", "", "Read the note from a file")
+	cmd.Flags().StringVar(&project, "project", "", "Optional project for this note")
+	cmd.Flags().StringVar(&model, "model", os.Getenv("RILL_MODEL"), "Model that wrote this note, if applicable")
 	return cmd
 }
 
@@ -152,22 +142,26 @@ Full example payload:
 
 func memOrientCmd() *cobra.Command {
 	var (
-		flagProject string
-		flagForce   bool
-		flagJSON    bool
+		flagProject, flagTask string
+		flagJSON              bool
 	)
 	cmd := &cobra.Command{
 		Use:   "orient",
-		Short: "Print the cached orient blob for a scope",
+		Short: "Print the briefing for a scope",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			path := pathWithQuery("/api/orient", map[string]string{
 				"project": flagProject,
-				"force":   ifTrue(flagForce, "1"),
 			})
 			var res memory.OrientResult
-			if err := newRESTClient().get(ctx, path, &res); err != nil {
+			var err error
+			if flagTask != "" {
+				err = newRESTClient().post(ctx, "/api/orient", memory.OrientQuery{Project: flagProject, Task: flagTask}, &res)
+			} else {
+				err = newRESTClient().get(ctx, path, &res)
+			}
+			if err != nil {
 				return err
 			}
 			if flagJSON {
@@ -177,8 +171,9 @@ func memOrientCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&flagTask, "task", "", "Find local evidence for this work")
 	cmd.Flags().StringVar(&flagProject, "project", "", "Scope to a project (default: global)")
-	cmd.Flags().BoolVar(&flagForce, "force", false, "Force cache regeneration")
+
 	cmd.Flags().BoolVar(&flagJSON, "json", false, "Output JSON wrapper instead of just the blob")
 	return cmd
 }
@@ -187,23 +182,42 @@ func memOrientCmd() *cobra.Command {
 
 func memRecallCmd() *cobra.Command {
 	var (
-		flagKind    string
-		flagProject string
-		flagAuthor  string
-		flagK       int
-		flagJSON    bool
+		flagSince, flagBefore string
+		flagStrategy          string
+		flagExplain           bool
+		flagKind              string
+		flagProject           string
+		flagAuthor            string
+		flagK                 int
+		flagJSON              bool
 	)
 	cmd := &cobra.Command{
 		Use:   "recall <query>",
-		Short: "Hybrid recall: vector + FTS, with linked entities",
+		Short: "Search memories and linked entities",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := memory.RecallQuery{
-				Query:   strings.Join(args, " "),
-				Kind:    memory.Kind(flagKind),
-				Project: flagProject,
-				Author:  flagAuthor,
-				K:       flagK,
+				Query:    strings.Join(args, " "),
+				Strategy: flagStrategy,
+				Kind:     memory.Kind(flagKind),
+				Project:  flagProject,
+				Author:   flagAuthor,
+				K:        flagK,
+				Explain:  flagExplain,
+			}
+			if flagSince != "" {
+				date, err := memory.ParseFlexDate(flagSince)
+				if err != nil {
+					return err
+				}
+				body.Since = &date
+			}
+			if flagBefore != "" {
+				date, err := memory.ParseFlexDate(flagBefore)
+				if err != nil {
+					return err
+				}
+				body.Before = &date
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
@@ -214,8 +228,54 @@ func memRecallCmd() *cobra.Command {
 			if flagJSON {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
+			if res.Trace != nil {
+				var counts []string
+				for _, name := range slices.Sorted(maps.Keys(res.Trace.Candidates)) {
+					counts = append(counts, fmt.Sprintf("%s %d", name, res.Trace.Candidates[name]))
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "Candidates", strings.Join(counts, ", "))
+				if len(res.Trace.Unavailable) > 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "Unavailable", strings.Join(res.Trace.Unavailable, ", "))
+				}
+			}
 			for _, h := range res.Memories {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s [%s] %s\n", h.ID, h.Kind, h.Summary)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s [%s] %s\n", h.ID, h.Kind, cmp.Or(h.Memory, h.Summary))
+				if (flagStrategy == "literal" || flagStrategy == "text") && h.Details != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), h.Details)
+				}
+				if h.Historical {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Historical (validity ended)")
+				}
+				for _, v := range h.Signals {
+					fmt.Fprintf(cmd.OutOrStdout(), "  %s #%d %s\n", v.Channel, v.Rank, v.Via)
+				}
+			}
+			for _, f := range res.Findings {
+				fmt.Fprintf(cmd.OutOrStdout(), "[interpretation · %s · %s · %s] %s\n  Sources %s\n", f.Section, f.Kind, f.Scope, f.Text, strings.Join(f.Sources, ", "))
+				if !f.EvidenceThrough.IsZero() {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Evidence through", f.EvidenceThrough.Format(time.RFC3339))
+				}
+				if len(f.NewerEvidence) > 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Newer matches outside this review", strings.Join(f.NewerEvidence, ", "))
+				}
+				if f.PossibleUpdate != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Check possible update", f.PossibleUpdate)
+				}
+				if f.DirectMatch != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Source counted once. Compare with newer direct match", f.DirectMatch)
+				}
+				if f.Via != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "  Matched source %s and %s evidence %s. Check both.\n", f.Via.Source, f.Via.Role, f.Via.Related)
+				}
+				if len(f.Earlier) > 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Earlier", strings.Join(f.Earlier, ", "))
+				}
+				if len(f.Exceptions) > 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Exceptions", strings.Join(f.Exceptions, ", "))
+				}
+				if len(f.Contrary) > 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Contrary evidence", strings.Join(f.Contrary, ", "))
+				}
 			}
 			if len(res.Entities) > 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "")
@@ -226,6 +286,10 @@ func memRecallCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&flagSince, "since", "", "Inclusive recording date or RFC3339 time")
+	cmd.Flags().StringVar(&flagBefore, "before", "", "Exclusive recording date or RFC3339 time (current wording)")
+	cmd.Flags().StringVar(&flagStrategy, "strategy", "", "Search mode (auto, text for keywords, literal for a case-insensitive substring)")
+	cmd.Flags().BoolVar(&flagExplain, "explain", false, "Show ranking signals and unavailable search methods")
 	cmd.Flags().StringVar(&flagKind, "kind", "", "Filter by memory kind")
 	cmd.Flags().StringVar(&flagProject, "project", "", "Filter by project")
 	cmd.Flags().StringVar(&flagAuthor, "author", "", "Filter by author")
@@ -237,80 +301,59 @@ func memRecallCmd() *cobra.Command {
 // ---- edit_memory ----
 
 func memEditMemoryCmd() *cobra.Command {
-	var (
-		flagSummary string
-		flagDetails string
-		flagTags    string
-		flagValence string
-		flagProject string
-		flagAuthor  string
-		flagJSON    bool
-	)
+	var text, project, due, outcome string
+	var pinned, open, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "edit-memory <memory-id>",
-		Short: "Patch mutable fields on an existing memory",
-		Long: `Patches mutable fields on a memory (summary, details, tags, valence, project).
-Re-embeds the summary if changed. Recomputes derived_card on every entity
-the memory mentions. IMMUTABLE: id, kind, author, created_at — use forget +
-remember to change those.
-
-Only flags that you provide are applied. Empty string clears optional fields
-(details, valence, project). Tags is replaced wholesale when --tags is provided.
-
-Examples:
-  rill edit-memory memory:'2026...' --summary "fixed typo" --author alice
-  rill edit-memory memory:'2026...' --tags "design,reference,a11y" --author alice
-  rill edit-memory memory:'2026...' --details "" --author alice     # clear details`,
-		Args: cobra.ExactArgs(1),
+		Short: "Correct a note or update its project, pin or follow-up",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]any{}
-			if cmd.Flags().Changed("summary") {
-				body["summary"] = flagSummary
+			var patch memory.NoteEdit
+			flags := cmd.Flags()
+			if flags.Changed("memory") {
+				patch.Memory = &text
 			}
-			if cmd.Flags().Changed("details") {
-				body["details"] = flagDetails
+			if flags.Changed("project") {
+				patch.Project = &project
 			}
-			if cmd.Flags().Changed("tags") {
-				if flagTags == "" {
-					body["tags"] = []string{}
-				} else {
-					parts := strings.Split(flagTags, ",")
-					for i := range parts {
-						parts[i] = strings.TrimSpace(parts[i])
-					}
-					body["tags"] = parts
-				}
+			if flags.Changed("pinned") {
+				patch.Pinned = &pinned
 			}
-			if cmd.Flags().Changed("valence") {
-				body["valence"] = flagValence
+			if flags.Changed("open") {
+				patch.Open = &open
 			}
-			if cmd.Flags().Changed("project") {
-				body["project"] = flagProject
+			if flags.Changed("due") {
+				patch.Due = &due
 			}
-			if flagAuthor != "" {
-				body["author"] = flagAuthor
+			if flags.Changed("outcome") {
+				patch.Outcome = &outcome
+			}
+			if patch == (memory.NoteEdit{}) {
+				return fmt.Errorf("supply at least one change")
 			}
 			id := strings.TrimPrefix(args[0], "memory:")
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 			defer cancel()
+			client := newRESTClient()
+			client.model = os.Getenv("RILL_MODEL")
 			var detail memory.MemoryDetail
-			if err := newRESTClient().patch(ctx, "/api/memory/"+url.PathEscape(id), body, &detail); err != nil {
+			if err := client.patch(ctx, "/api/memory/"+url.PathEscape(id), patch, &detail); err != nil {
 				return err
 			}
-			if flagJSON {
+			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), detail)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s updated; last_edited_by=%s\n", detail.ID, flagAuthor)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s updated\n", detail.ID)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&flagSummary, "summary", "", "New summary (≤500 chars)")
-	cmd.Flags().StringVar(&flagDetails, "details", "", "New details (empty string clears)")
-	cmd.Flags().StringVar(&flagTags, "tags", "", "Comma-separated tags (replaces existing)")
-	cmd.Flags().StringVar(&flagValence, "valence", "", "positive|negative|neutral (empty clears)")
-	cmd.Flags().StringVar(&flagProject, "project", "", "Project scope (empty clears)")
-	cmd.Flags().StringVar(&flagAuthor, "author", os.Getenv("USER"), "Author of this edit (required)")
-	cmd.Flags().BoolVar(&flagJSON, "json", false, "Output JSON")
+	cmd.Flags().StringVar(&text, "memory", "", "Full replacement text for a note")
+	cmd.Flags().StringVar(&project, "project", "", "Project name (empty clears)")
+	cmd.Flags().BoolVar(&pinned, "pinned", false, "Pin this record, or use --pinned=false to unpin")
+	cmd.Flags().BoolVar(&open, "open", false, "Open a follow-up, or use --open=false to close")
+	cmd.Flags().StringVar(&due, "due", "", "Snooze until YYYY-MM-DD (empty clears the date)")
+	cmd.Flags().StringVar(&outcome, "outcome", "", "Record how a follow-up ended and close it")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the updated record as JSON")
 	return cmd
 }
 
@@ -489,8 +532,7 @@ func memAddEdgeCmd() *cobra.Command {
 Recomputes derived_card on both endpoints. No memory row is written —
 use 'remember' if you also want a narrative.
 
-Both endpoints must already exist (declare via 'remember' first).
-Otherwise: error "entity X:Y does not exist — declare it via remember() before linking".
+Both endpoints must already exist. Use rill entities to find them.
 
 Predicates:
   Dedicated (typed RELATION tables):
@@ -717,7 +759,7 @@ func memMemoriesCmd() *cobra.Command {
 			}
 			for _, m := range resp.Memories {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s  [%-10s] %-8s  %s\n",
-					m.CreatedAt.UTC().Format("2006-01-02 15:04"), m.Kind, m.Author, m.Summary)
+					m.CreatedAt.UTC().Format("2006-01-02 15:04"), m.Kind, m.Author, cmp.Or(m.Memory, m.Summary))
 			}
 			return nil
 		},
@@ -752,7 +794,7 @@ func memMemoryCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "%s [%s] by %s   %s\n", detail.ID, detail.Kind, detail.Author, detail.CreatedAt.UTC().Format(time.RFC3339))
-			fmt.Fprintf(out, "  %s\n", detail.Summary)
+			fmt.Fprintf(out, "  %s\n", cmp.Or(detail.Memory, detail.Summary))
 			if detail.Details != "" {
 				fmt.Fprintf(out, "\n--- DETAILS ---\n%s\n", detail.Details)
 			}
@@ -778,11 +820,4 @@ func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
-}
-
-func ifTrue(b bool, s string) string {
-	if b {
-		return s
-	}
-	return ""
 }

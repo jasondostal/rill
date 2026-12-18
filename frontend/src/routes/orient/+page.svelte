@@ -6,38 +6,29 @@
   import PageHeader from '$lib/PageHeader.svelte';
   import Copy from '@lucide/svelte/icons/copy';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
-  import Check from '@lucide/svelte/icons/check';
-  import Zap from '@lucide/svelte/icons/zap';
-  import Star from '@lucide/svelte/icons/star';
 
   let project = $state(prefs.projects?.[0] || '');
   let result = $state(null);
   let loading = $state(true);
   let error = $state('');
-  let regenerating = $state(false);
+  let task = $state('');
+  let request = 0;
 
   async function load() {
+    const current = ++request;
     loading = true;
     error = '';
     try {
-      result = await api.orient({ project: project || undefined });
+      const briefing = await api.orient({ project: project || undefined, task: task.trim() });
+      if (current === request) result = briefing;
     } catch (e) {
-      error = e.message || 'Failed to load orient';
-      result = null;
+      if (current === request) {
+        error = e.message || 'Could not load the briefing';
+        result = null;
+      }
+    } finally {
+      if (current === request) loading = false;
     }
-    loading = false;
-  }
-
-  async function regen() {
-    regenerating = true;
-    error = '';
-    try {
-      result = await api.orientRegen(project || '');
-      toast.success('Re-rendered from current graph');
-    } catch (e) {
-      error = e.message || 'Regen failed';
-    }
-    regenerating = false;
   }
 
   async function copyBlob() {
@@ -76,20 +67,23 @@
 <div class="page">
   <PageHeader section="orient" title="Orient">
     <div class="actions">
-      <button class="ghost" onclick={copyBlob} disabled={!result?.rendered}><Copy size={15} /> Copy</button>
-      <button class="primary" onclick={regen} disabled={regenerating}>
-        <RotateCw size={15} /> {regenerating ? 'Regen…' : 'Force regen'}
-      </button>
+      <button class="ghost" onclick={copyBlob} disabled={loading || !result?.rendered}><Copy size={15} /> Copy</button>
     </div>
   </PageHeader>
   <p class="muted-small intro">
-    The blob agents see at session start. Renders Rules, Identity, Active projects, Active edges, Recent intentional memories. Pulled from cache; force re-render to pick up new entities / edges / hand_notes.
+    See the briefing agents receive. Add a task to find relevant notes, or leave it blank for recent work.
   </p>
+  <form class="actions task" onsubmit={(e) => { e.preventDefault(); load(); }}>
+    <input aria-label="Task" placeholder="What are you working on?" maxlength="2000" bind:value={task} />
+    <button class="primary" type="submit" disabled={loading}>
+      <RotateCw size={15} /> {task.trim() ? 'Find context' : 'Refresh'}
+    </button>
+  </form>
 
   {#if loading}
     <div class="state loading">
       <div class="spinner"></div>
-      <p>Loading orient blob…</p>
+      <p>Loading briefing…</p>
     </div>
   {:else if error}
     <div class="state error">
@@ -99,17 +93,14 @@
     </div>
   {:else if !result || !result.rendered}
     <div class="state empty">
-      <h2>Empty orient</h2>
+      <h2>No briefing yet</h2>
       <p>
-        Nothing to render yet — no promoted entities, no rules, no recent memories. Promote an entity (<Star size={12} fill="currentColor" />) on its detail page, or write some memories with <code>rill remember</code>, then come back.
+        Add a note in Memories to get started.
       </p>
     </div>
   {:else}
     <div class="meta-bar">
       <span class="scope">scope: <strong>{result.scope}</strong></span>
-      <span class="cache" class:fresh={!result.from_cache}>
-        {#if result.from_cache}<Check size={13} /> from cache{:else}<Zap size={13} /> freshly rendered{/if}
-      </span>
       <span class="when">rendered {fmtTime(result.rendered_at)}</span>
       <span class="chars muted-small">{result.rendered.length} chars</span>
     </div>
@@ -140,8 +131,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-dim); font-size: 0.78rem; font-family: var(--font-mono);
   }
-  .cache { color: var(--text-faint); }
-  .cache.fresh { color: var(--success); }
+  .task { margin-bottom: 1rem; }
+  .task input { flex: 1; min-width: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.5rem; }
+  .task button { display: flex; gap: 0.4rem; align-items: center; }
   .chars { margin-left: auto; }
 
   .blob {
@@ -174,9 +166,4 @@
     animation: spin 0.6s linear infinite; margin: 0 auto 0.6rem;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-
-  code {
-    font-family: var(--font-mono); font-size: 0.85em;
-    background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: var(--radius-sm);
-  }
 </style>

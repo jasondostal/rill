@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { toast } from 'svelte-sonner';
   import { api } from '$lib/api.js';
   import { prefs } from '$lib/prefs.js';
   import PageHeader from '$lib/PageHeader.svelte';
@@ -24,6 +25,31 @@
   let error = $state('');
   let isReady = $state(true);
   let heatmap = $state([]); // activity strip (best-effort, from /api/stats)
+
+  let draft = $state('');
+  let saving = $state(false);
+
+  async function saveNote() {
+    if (saving || !draft.trim()) return;
+    saving = true;
+    try {
+      await api.remember(draft, project);
+      draft = '';
+      kindFilter = '';
+      authorFilter = '';
+      toast.success('Note saved');
+      await loadFirst();
+      loadHeatmap();
+    } catch (e) {
+      toast.error('Could not save the note', { description: e.message });
+    } finally {
+      saving = false;
+    }
+  }
+
+  function loadHeatmap() {
+    api.stats('90d').then((s) => { heatmap = s?.heatmap || []; }).catch(() => {});
+  }
 
   let loadSeq = 0;
   async function loadFirst() {
@@ -56,6 +82,7 @@
 
   async function loadMore() {
     if (!cursor || loadingMore) return;
+    const request = loadSeq;
     loadingMore = true;
     try {
       const r = await api.listMemories({
@@ -65,25 +92,21 @@
         before: cursor,
         limit: 50,
       });
+      if (request !== loadSeq) return;
       memories = memories.concat(r.memories || []);
       cursor = r.next_cursor || null;
     } catch (e) {
-      error = e.message || 'Failed to load more';
-    }
-    loadingMore = false;
+      if (request === loadSeq) error = e.message || 'Failed to load more';
+    } finally { loadingMore = false; }
   }
 
   function setKind(k) { kindFilter = k; loadFirst(); }
   function setAuthor(a) { authorFilter = a; loadFirst(); }
   function clearFilters() { kindFilter = ''; authorFilter = ''; loadFirst(); }
 
-  onMount(async () => {
-    isReady = await api.isReady();
-    if (isReady) await loadFirst();
-    else loading = false;
-
-    // Activity strip — best effort; absence is non-fatal.
-    api.stats('90d').then((s) => { heatmap = s?.heatmap || []; }).catch(() => {});
+  onMount(() => {
+    loadFirst();
+    loadHeatmap();
 
     const handler = (e) => {
       const sel = e.detail?.projects || [];
@@ -172,6 +195,16 @@
     <p>Server isn't running with <code>RILL_SURREAL_URL / RILL_SURREAL_NS</code>.</p>
   </div>
 {:else}
+  <form class="composer" onsubmit={(e) => { e.preventDefault(); saveNote(); }}>
+    <textarea rows="2" aria-label="New note" bind:value={draft} disabled={saving}
+      placeholder="Remember something…"
+      onkeydown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveNote(); } }}></textarea>
+    <div>
+      <span class="mono">{project || 'Global'}</span>
+      <button type="submit" disabled={saving || !draft.trim()}>{saving ? 'Saving…' : 'Save note'}</button>
+    </div>
+  </form>
+
   {#if heatmap.length}
     <div class="act-strip">
       <div class="act-head">
@@ -243,9 +276,10 @@
             <span class="m-id mono">#{shortID(g.m.id).slice(0, 8)}</span>
             <KindBadge kind={g.m.kind} />
             <div class="m-body">
-              <p class="m-text">{g.m.summary}</p>
+              <p class="m-text">{g.m.memory ?? g.m.summary}</p>
               <div class="m-meta mono">
-                <span class="m-author">{g.m.author}</span>
+                {#if g.m.pinned}<span>Pinned</span>{/if}
+                {#if g.m.author}<span class="m-author">{g.m.author}</span>{/if}
                 {#if g.m.valence}<span class="v v-{g.m.valence}">{g.m.valence}</span>{/if}
               </div>
             </div>
@@ -266,6 +300,13 @@
 {/if}
 
 <style>
+  .composer { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 18px; background: var(--surface); }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer textarea { display: block; width: 100%; resize: vertical; min-height: 3rem; background: transparent; border: 0; font: inherit; color: var(--text); outline: none; }
+  .composer div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .composer span { color: var(--text-dim); font-size: 12px; }
+  .composer button { background: var(--accent); color: var(--accent-fg); padding: 7px 14px; border-radius: var(--radius-sm); border: 0; cursor: pointer; }
+  .composer button:disabled { opacity: 0.55; cursor: default; }
   .mono { font-family: var(--font-mono); }
   .muted-small { color: var(--text-faint); font-size: 0.75rem; }
 
@@ -305,7 +346,7 @@
   .mem-row:hover { border-color: var(--border-strong); }
   .m-id { font-size: 11.5px; color: var(--text-faint); padding-top: 3px; }
   .m-body { min-width: 0; }
-  .m-text { font-size: 13.5px; color: var(--text); line-height: 1.5; margin: 0; }
+  .m-text { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; color: var(--text); line-height: 1.5; margin: 0; }
   .m-meta { margin-top: 4px; font-size: 11px; color: var(--text-faint); display: flex; gap: 0.6rem; align-items: baseline; }
   .v { padding: 0 0.3rem; border-radius: var(--radius-sm); font-size: 10px; }
   .v-positive { background: var(--success); color: var(--bg); }

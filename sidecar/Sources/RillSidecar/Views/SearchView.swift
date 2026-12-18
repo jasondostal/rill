@@ -1,4 +1,4 @@
-// SearchView.swift — entity-anchored recall with a kind filter.
+// SearchView.swift — local recall with a kind filter.
 
 import SwiftUI
 
@@ -18,7 +18,7 @@ struct SearchView: View {
 					.textFieldStyle(.plain).font(.system(size: 13)).foregroundColor(t.text)
 					.focused($focused)
 					.onChange(of: state.searchQuery) { _ in scheduleSearch() }
-					.onSubmit { Task { await state.runSearch() } }
+					.onSubmit { rerun() }
 				if !state.searchQuery.isEmpty {
 					Button { state.searchQuery = ""; state.searchResults = [] } label: {
 						Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundColor(t.textFaint)
@@ -28,6 +28,14 @@ struct SearchView: View {
 			.padding(.horizontal, 10).padding(.vertical, 7)
 			.background(RoundedRectangle(cornerRadius: 999).fill(t.surface))
 			.overlay(RoundedRectangle(cornerRadius: 999).stroke(t.border, lineWidth: 1))
+
+			Picker("Search mode", selection: $state.strategy) {
+				Text("Automatic").tag("auto")
+				Text("Exact phrase").tag("literal")
+				Text("Keywords").tag("text")
+			}
+			.pickerStyle(.segmented).labelsHidden()
+			.onChange(of: state.strategy) { _ in rerun() }
 
 			// Kind filter
 			ScrollView(.horizontal, showsIndicators: false) {
@@ -41,14 +49,14 @@ struct SearchView: View {
 				}
 			}
 
-			// Anchored-on entities (from entity-anchored recall) — tap to pivot.
+			// Anchored-on entities (from local recall) — tap to pivot.
 			if !state.searchEntities.isEmpty {
 				VStack(alignment: .leading, spacing: 4) {
-					Mono("ANCHORED ON", size: 9, weight: .semibold, color: t.textFaint)
+					Mono("RELATED ENTITIES", size: 9, weight: .semibold, color: t.textFaint)
 					ScrollView(.horizontal, showsIndicators: false) {
 						HStack(spacing: 5) {
 							ForEach(state.searchEntities) { e in
-								Button { state.searchQuery = e.name; Task { await state.runSearch() } } label: {
+								Button { state.searchQuery = e.name } label: {
 									HStack(spacing: 3) {
 										Circle().fill(t.entity(e.type)).frame(width: 5, height: 5)
 										Text("\(ENTITY_SIGIL[e.type] ?? "")\(e.name)")
@@ -76,6 +84,8 @@ struct SearchView: View {
 					Text("Search your memory").font(.system(size: 13)).foregroundColor(t.textDim)
 				}
 				Spacer()
+			} else if let error = state.searchError {
+				Text(error).font(.system(size: 12)).foregroundColor(t.destructive)
 			} else if state.searchResults.isEmpty {
 				Spacer()
 				Text("Nothing here. Try a different word, or a name.")
@@ -115,5 +125,8 @@ struct SearchView: View {
 			await state.runSearch()
 		}
 	}
-	private func rerun() { if !state.searchQuery.isEmpty { Task { await state.runSearch() } } }
+	private func rerun() {
+		debounce?.cancel()
+		debounce = Task { await state.runSearch() }
+	}
 }

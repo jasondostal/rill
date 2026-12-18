@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,6 +59,11 @@ func newRestHandler(authMgr *auth.Manager, database *db.DB, memStore *memory.Sto
 	h.mux.HandleFunc("POST /api/recall", h.handleRecall)
 	h.mux.HandleFunc("POST /api/edge", h.handleAddEdge)
 	h.mux.HandleFunc("POST /api/edge/{id}/close", h.handleCloseEdge)
+
+	if memStore.Freeform() {
+		h.mux.HandleFunc("POST /api/orient", h.handleOrient)
+		h.registerDreamRoutes()
+	}
 
 	// Document surface (standalone markdown docs).
 	if docStore != nil {
@@ -133,8 +139,27 @@ func (h *restHandler) handleRemember(w http.ResponseWriter, r *http.Request) {
 	if !h.requireScope(w, r, "write") {
 		return
 	}
+	var raw json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		writeBadRequest(w, "invalid request body")
+		return
+	}
+	if h.memStore.Freeform() {
+		text, err := memory.DecodeCapture(raw)
+		if err != nil {
+			writeBadRequest(w, err.Error())
+			return
+		}
+		result, err := h.memStore.Capture(r.Context(), text)
+		if err != nil {
+			writeStoreError(w, "remember", err, "")
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	var p memory.RememberPayload
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+	if err := json.Unmarshal(raw, &p); err != nil {
 		writeBadRequest(w, "invalid request body")
 		return
 	}
@@ -155,6 +180,18 @@ func (h *restHandler) handleRemember(w http.ResponseWriter, r *http.Request) {
 
 func (h *restHandler) handleOrient(w http.ResponseWriter, r *http.Request) {
 	q := memory.OrientQuery{Project: r.URL.Query().Get("project")}
+	if r.Method == http.MethodPost {
+		if !h.requireScope(w, r, "read") {
+			return
+		}
+		// Keep private task descriptions out of URL logs.
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || strings.TrimSpace(q.Task) == "" {
+			writeBadRequest(w, "expected a task and optional project")
+			return
+		}
+	}
 	if r.URL.Query().Get("force") == "1" {
 		q.ForceRegen = true
 	}
@@ -561,26 +598,38 @@ func (h *restHandler) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(id, "memory:") {
 		id = "memory:" + id
 	}
-	var req editMemoryReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeBadRequest(w, "invalid request body")
-		return
-	}
-	author := req.Author
-	if author == "" {
-		author = authorFromContext(r)
-	}
-	patch := memory.EditMemoryPatch{
-		Summary: req.Summary,
-		Details: req.Details,
-		Tags:    req.Tags,
-		Valence: req.Valence,
-		Project: req.Project,
-		Pinned:  req.Pinned,
-		Open:    req.Open,
-		Due:     req.Due,
-		Outcome: req.Outcome,
-		Author:  author,
+	var patch memory.EditMemoryPatch
+	if h.memStore.Freeform() {
+		var edit memory.NoteEdit
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&edit); err != nil {
+			writeBadRequest(w, "invalid note edit")
+			return
+		}
+		patch = edit.Patch()
+	} else {
+		var req editMemoryReq
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeBadRequest(w, "invalid request body")
+			return
+		}
+		author := req.Author
+		if author == "" {
+			author = authorFromContext(r)
+		}
+		patch = memory.EditMemoryPatch{
+			Summary: req.Summary,
+			Details: req.Details,
+			Tags:    req.Tags,
+			Valence: req.Valence,
+			Project: req.Project,
+			Pinned:  req.Pinned,
+			Open:    req.Open,
+			Due:     req.Due,
+			Outcome: req.Outcome,
+			Author:  author,
+		}
 	}
 	detail, err := h.memStore.EditMemory(r.Context(), id, patch)
 	if err != nil {
@@ -609,16 +658,8 @@ func (h *restHandler) handleForget(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-type recallReq struct {
-	Query   string      `json:"query"`
-	Kind    memory.Kind `json:"kind,omitempty"`
-	Project string      `json:"project,omitempty"`
-	Author  string      `json:"author,omitempty"`
-	K       int         `json:"k,omitempty"`
-}
-
 func (h *restHandler) handleRecall(w http.ResponseWriter, r *http.Request) {
-	var req recallReq
+	var req memory.RecallQuery
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeBadRequest(w, "invalid request body")
 		return
@@ -627,9 +668,7 @@ func (h *restHandler) handleRecall(w http.ResponseWriter, r *http.Request) {
 		writeBadRequest(w, "query is required")
 		return
 	}
-	res, err := h.memStore.Recall(r.Context(), memory.RecallQuery{
-		Query: req.Query, Kind: req.Kind, Project: req.Project, Author: req.Author, K: req.K,
-	})
+	res, err := h.memStore.Recall(r.Context(), req)
 	if err != nil {
 		writeStoreError(w, "recall", err, "")
 		return

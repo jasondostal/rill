@@ -1,6 +1,7 @@
 // SettingsView.swift — connection, appearance (theme), capture defaults.
 
 import SwiftUI
+import AppKit
 
 struct SettingsView: View {
 	@EnvironmentObject var theme: ThemeManager
@@ -125,6 +126,8 @@ struct SettingsView: View {
 				}
 			}
 			.toggleStyle(.switch).controlSize(.small).tint(t.accent)
+			Button("Quit Rill Sidecar") { NSApplication.shared.terminate(nil) }
+				.disabled(state.saving)
 		}
 	}
 
@@ -154,18 +157,8 @@ struct SettingsView: View {
 		let t = theme.tokens
 		return section("Capture defaults") {
 			VStack(alignment: .leading, spacing: 8) {
-				Mono("default kind", size: 10, color: t.textFaint)
-				ScrollView(.horizontal, showsIndicators: false) {
-					HStack(spacing: 6) {
-						ForEach(KINDS, id: \.self) { k in
-							KindChip(kind: k, selected: state.defaultKind == k) {
-								state.defaultKind = k; state.draftKind = k
-							}
-						}
-					}
-				}
 				field("Default project") {
-					TextField("rill", text: $state.defaultProject)
+					TextField("Global", text: $state.defaultProject)
 						.textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).foregroundColor(t.text)
 				}
 			}

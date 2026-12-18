@@ -1,5 +1,4 @@
 <script>
-  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api } from '$lib/api.js';
@@ -13,12 +12,35 @@
   let error = $state('');
   let isReady = $state(true);
 
-  async function load() {
+  let editText = $state(null);
+  let saving = $state(false);
+
+  async function change(patch) {
+    if (saving) return;
+    saving = true;
+    const target = id;
+    try {
+      const saved = await api.editMemory(target, patch);
+      if (id !== target) return;
+      detail = saved;
+      if (patch.memory !== undefined) editText = null;
+    } catch (e) {
+      toast.error('Could not save your changes', { description: e.message });
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function load(target) {
     loading = true;
+    editText = null;
     error = '';
     try {
-      detail = await api.getMemory(id);
+      const item = await api.getMemory(target);
+      if (target !== id) return;
+      detail = item;
     } catch (e) {
+      if (target !== id) return;
       const msg = String(e.message || '');
       if (msg.includes('404')) {
         if (!(await api.isReady())) isReady = false;
@@ -31,7 +53,7 @@
     loading = false;
   }
 
-  onMount(load);
+  $effect(() => { load(id); });
 
   async function forget() {
     if (!confirm('Forget this memory? Soft-delete (provenance preserved, but excluded from orient/recall + memory list).')) return;
@@ -87,7 +109,7 @@
     <div class="state error">
       <h2>{error}</h2>
       <p>Memory id: <code>{id}</code></p>
-      <button onclick={load}>Try again</button>
+      <button onclick={() => load(id)}>Try again</button>
     </div>
   {:else if !detail}
     <div class="state empty"><h2>Memory not found</h2></div>
@@ -95,22 +117,39 @@
     <header class="head">
       <div>
         <h1>
-          <span class="kind kind-{detail.kind}">{detail.kind}</span>
-          {detail.summary}
+          {#if detail.memory}Note{:else}<span class="kind kind-{detail.kind}">{detail.kind}</span> {detail.summary}{/if}
         </h1>
         <div class="meta">
           {#if detail.project}<span class="project">{detail.project}</span>{/if}
           {#if detail.valence}<span class="valence v-{detail.valence}">{detail.valence}</span>{/if}
-          <span>by <strong>{detail.author}</strong></span>
+          {#if detail.author}<span>by <strong>{detail.author}</strong></span>{/if}
           <span>{fmtFull(detail.created_at)}</span>
           {#if !detail.is_active}<span class="forgotten">forgotten</span>{/if}
         </div>
         <div class="memid">{detail.id}</div>
       </div>
       <div class="actions">
-        <button class="forget" onclick={forget} disabled={!detail.is_active}>Forget</button>
+        <button onclick={() => change({ pinned: !detail.pinned })} disabled={saving}>{detail.pinned ? 'Unpin' : 'Pin'}</button>
+        {#if detail.memory && editText === null}
+          <button onclick={() => { editText = detail.memory; }}>Edit</button>
+        {/if}
+        <button class="forget" onclick={forget} disabled={saving || !detail.is_active}>Forget</button>
       </div>
     </header>
+
+    {#if detail.memory}
+      <section>
+        {#if editText !== null}
+          <textarea class="details" aria-label="Note text" bind:value={editText} rows="10" disabled={saving}></textarea>
+          <div class="actions">
+            <button onclick={() => { editText = null; }} disabled={saving}>Cancel</button>
+            <button class="primary" onclick={() => change({ memory: editText })} disabled={saving || !editText.trim()}>Save changes</button>
+          </div>
+        {:else}
+          <pre class="details">{detail.memory}</pre>
+        {/if}
+      </section>
+    {/if}
 
     {#if detail.details}
       <section>
@@ -128,11 +167,9 @@
       </section>
     {/if}
 
+    {#if detail.mentioned_entities?.length}
     <section>
       <h2>Mentioned entities <span class="count">({detail.mentioned_entities?.length || 0})</span></h2>
-      {#if !detail.mentioned_entities || detail.mentioned_entities.length === 0}
-        <p class="muted">No entities mentioned.</p>
-      {:else}
         <ul class="entities">
           {#each detail.mentioned_entities as e}
             <li>
@@ -143,8 +180,8 @@
             </li>
           {/each}
         </ul>
-      {/if}
     </section>
+    {/if}
   {/if}
 </div>
 
@@ -155,6 +192,7 @@
   .breadcrumb a:hover { color: var(--accent-hi); }
 
   .head {
+    overflow-wrap: anywhere; flex-wrap: wrap;
     display: flex; justify-content: space-between; align-items: flex-start;
     gap: 1rem; padding: 0.6rem 0.8rem; margin-bottom: 1rem;
     background: var(--surface); border: 1px solid var(--border);
@@ -176,13 +214,16 @@
   .meta .forgotten { color: var(--destructive); font-style: italic; }
   .memid { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-faint); margin-top: 0.4rem; }
 
-  .actions .forget {
+  textarea.details { width: 100%; box-sizing: border-box; resize: vertical; margin-bottom: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .actions button.primary { background: var(--accent); color: var(--accent-fg); }
+  .actions button {
     background: var(--surface-2); color: var(--text-dim);
     border: 1px solid var(--border); border-radius: var(--radius-sm);
     padding: 0.3rem 0.7rem; cursor: pointer;
   }
   .actions .forget:hover:not(:disabled) { color: var(--destructive); border-color: var(--destructive); }
-  .actions .forget:disabled { opacity: 0.4; cursor: not-allowed; }
+  .actions button:disabled { opacity: 0.4; cursor: not-allowed; }
 
   .kind {
     font-family: var(--font-mono); font-size: 0.7rem;

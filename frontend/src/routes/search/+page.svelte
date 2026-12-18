@@ -5,17 +5,9 @@
   import PageHeader from '$lib/PageHeader.svelte';
   import Star from '@lucide/svelte/icons/star';
 
-  const KINDS = [
-    { value: '', label: 'All kinds' },
-    { value: 'decision', label: 'Decision' },
-    { value: 'preference', label: 'Preference' },
-    { value: 'insight', label: 'Insight' },
-    { value: 'procedure', label: 'Procedure' },
-    { value: 'fact', label: 'Fact' },
-    { value: 'identity', label: 'Identity' },
-    { value: 'rule', label: 'Rule' },
-  ];
+  import { KINDS } from '$lib/colors.js';
 
+  let strategy = $state('auto');
   let query = $state('');
   let kind = $state('');
   let author = $state('');
@@ -34,11 +26,11 @@
     loading = true;
     error = '';
     try {
-      const args = { k };
+      const args = { k, strategy };
       if (kind) args.kind = kind;
       if (author) args.author = author;
       if (project) args.project = project;
-      const r = await api.recall(query.trim(), args);
+      const r = await api.recall(strategy === 'literal' ? query : query.trim(), args);
       if (mySeq !== searchSeq) return;
       result = r;
       lastQuery = query.trim();
@@ -89,19 +81,25 @@
 
 <div class="page">
   <PageHeader section="search" title="Search">
-    <span class="muted-small">Hybrid recall — vector + FTS</span>
+    <span class="muted-small">Memories and linked entities</span>
   </PageHeader>
 
   <form class="filters" onsubmit={onSubmit}>
     <input
       type="text"
       bind:value={query}
-      placeholder="Search memories — vector matches the summary, FTS fallback on details…"
+      placeholder="Ask a question or search for a phrase…"
+      aria-label="Search memories"
       class="query"
-      autofocus
     />
-    <select bind:value={kind}>
-      {#each KINDS as opt}<option value={opt.value}>{opt.label}</option>{/each}
+    <select aria-label="Search mode" bind:value={strategy}>
+      <option value="auto">Automatic</option>
+      <option value="literal">Exact phrase</option>
+      <option value="text">Keywords</option>
+    </select>
+    <select aria-label="Kind" bind:value={kind}>
+      <option value="">All kinds</option>
+      {#each KINDS as id}<option value={id}>{id[0].toUpperCase() + id.slice(1)}</option>{/each}
     </select>
     <select bind:value={author}>
       <option value="">All authors</option>
@@ -123,7 +121,7 @@
     </div>
   {:else if !result}
     <div class="state empty">
-      <p>Type a query above — vector embedding hits the <code>summary</code> field, FTS fallback covers <code>details</code>. Use filters to narrow by <code>kind</code> or <code>author</code>.</p>
+      <p>Use Automatic for questions. Exact phrase finds the same wording, ignoring case. Keywords searches the stored text.</p>
       <p class="muted-small">Recall returns memories <em>plus</em> the entities they mention, so you can hop into related cards.</p>
     </div>
   {:else if (!result.memories || result.memories.length === 0) && (!result.entities || result.entities.length === 0)}
@@ -140,11 +138,12 @@
             <li>
               <a href={memoryHref(m.id)}>
                 <span class="kind kind-{m.kind}">{m.kind}</span>
-                <span class="summary">{m.summary}</span>
+                <span class="summary">{m.memory ?? m.summary}</span>
                 <span class="meta">
                   {#if m.project}<span class="project">{m.project}</span>{/if}
-                  <span class="author">by {m.author}</span>
-                  <span class="dist">cosine {m.distance?.toFixed(3) ?? '—'}</span>
+                  {#if m.author}<span class="author">by {m.author}</span>{/if}
+                  {#if m.created_at}<time datetime={m.created_at}>{new Date(m.created_at).toLocaleDateString()}</time>{/if}
+                  {#if m.distance != null}<span class="dist">cosine {m.distance.toFixed(3)}</span>{/if}
                 </span>
               </a>
             </li>
@@ -180,13 +179,13 @@
   .muted-small { color: var(--text-faint); font-size: 0.75rem; font-family: var(--font-mono); }
 
   .filters {
-    display: flex; gap: 0.5rem; align-items: center;
+    display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
     padding: 0.5rem 0.6rem; margin-bottom: 0.8rem;
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius-sm);
   }
   .query {
-    flex: 1; background: var(--surface-2); color: var(--text);
+    flex: 1 1 200px; min-width: 0; background: var(--surface-2); color: var(--text);
     border: 1px solid var(--border); border-radius: var(--radius-sm);
     padding: 0.4rem 0.6rem; font-size: 0.9rem;
   }
@@ -222,7 +221,12 @@
     color: var(--text); text-decoration: none;
     font-size: 0.88rem;
   }
-  .hits a { grid-template-columns: 5rem 1fr auto; }
+  .hits a { grid-template-columns: 5rem minmax(0, 1fr) minmax(9rem, 30%); }
+  .summary { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  @media (max-width: 650px) {
+    .hits a { grid-template-columns: 1fr; }
+    .kind { justify-self: start; }
+  }
   .entities a { grid-template-columns: 8rem 1fr auto; }
   .hits a:hover, .entities a:hover { border-color: var(--accent); }
 
@@ -242,6 +246,7 @@
   .kind-procedure  { background: oklch(0.28 0.06 240); color: oklch(0.85 0.04 240); }
 
   .meta {
+    flex-wrap: wrap; overflow-wrap: anywhere;
     display: flex; gap: 0.6rem; align-items: baseline;
     color: var(--text-faint); font-size: 0.75rem; font-family: var(--font-mono);
   }
@@ -266,9 +271,4 @@
   .state.error { border-color: var(--destructive); background: var(--destructive-bg); }
   .state.error h2 { color: var(--destructive); }
   .state p { margin: 0.3rem 0; }
-
-  code {
-    font-family: var(--font-mono); font-size: 0.85em;
-    background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: var(--radius-sm);
-  }
 </style>

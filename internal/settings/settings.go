@@ -169,11 +169,6 @@ var Registry = []Setting{
 		Desc: "Active OKLCH theme knobs (JSON), synced across the web app and the sidecar. Empty = client default."},
 
 	// ---- Capture defaults (editable, hot; no env backing) ----
-	{Key: "capture.default_kind", Group: "Capture",
-		Label: "Default capture kind", Kind: KindEnum, Default: "fact",
-		Options:  []string{"decision", "preference", "insight", "procedure", "fact", "identity", "rule", "idea"},
-		Editable: true, Hot: true,
-		Desc: "Kind pre-selected in the sidecar's capture card."},
 	{Key: "capture.default_project", Group: "Capture",
 		Label: "Default capture project", Kind: KindString, Default: "",
 		Editable: true, Hot: true,

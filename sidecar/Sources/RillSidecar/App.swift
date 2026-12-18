@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 		pollTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
 			guard let self else { return }
 			Task { @MainActor in
-				guard self.state.editingID == nil,
+				guard !self.state.saving,
 				      self.state.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 				await self.state.refresh()
 			}

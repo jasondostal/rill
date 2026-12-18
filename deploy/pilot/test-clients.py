@@ -1,0 +1,185 @@
+"""Exercise the deployed image shape with synthetic data only. Never uses RILL_HOST."""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import build_opener, ProxyHandler, Request
+
+here = Path(__file__).resolve().parent
+root = here.parents[1]
+http = build_opener(ProxyHandler({}))
+
+
+def docker(*args, **kw):
+    return subprocess.check_output(["docker", *args], text=True, **kw).strip()
+
+
+def ready(host):
+    for _ in range(150):
+        try:
+            with http.open(host + "/health", timeout=1):
+                return
+        except (URLError, OSError, TimeoutError):
+            time.sleep(.2)
+    raise TimeoutError(host)
+
+
+@contextlib.contextmanager
+def fixture(image):
+    name = "pilot-" + secrets.token_hex(6)
+    password = secrets.token_hex(20)
+    docker("network", "create", name)
+    try:
+        with TemporaryDirectory() as tmp:
+            db = docker("run", "-d", "--rm", "--network", name, "--network-alias", "db",
+                        "-p", "127.0.0.1::8000", "surrealdb/surrealdb:v3.3.5", "start",
+                        "--bind", "0.0.0.0:8000", "--user", "root", "--pass", password, "memory")
+            try:
+                ready("http://" + docker("port", db, "8000/tcp"))
+                args = ["--network", name, "-p", "127.0.0.1::8080", "--memory=1g",
+                        "-v", tmp + ":/data", "-e", "RILL_DATA_DIR=/data", "-e", "RILL_AUTH_MODE=local"]
+                for prefix, scheme in [("SURREAL_", "ws"), ("RILL_SURREAL_", "http")]:
+                    for key, value in dict(URL=scheme + "://db:8000", USER="root",
+                                           PASS=password, NS="fixture", DB="fixture").items():
+                        args.extend(["-e", prefix + key + "=" + value])
+                @contextlib.contextmanager
+                def launch(ranking=True):
+                    flags = [] if ranking else ["-e", "RILL_LOCAL_RECALL_DIR="]
+                    app = docker("run", "-d", *args, *flags, image)
+                    try:
+                        host = "http://" + docker("port", app, "8080/tcp")
+                        ready(host)
+                        yield host, (Path(tmp) / "initial-admin-token").read_text().strip()
+                    except Exception:
+                        print(docker("logs", "--tail", "8", app, stderr=subprocess.STDOUT))
+                        raise
+                    finally:
+                        docker("rm", "-f", app)
+                client = Path(tmp) / "cli"
+                docker("run", "--rm", "--network", "none", "--entrypoint", "cp", "-v",
+                       tmp + ":/data", image, "/usr/local/bin/rill", "/data/cli")
+                yield launch, client
+            finally:
+                docker("rm", "-f", db)
+    finally:
+        docker("network", "rm", name)
+
+
+def check(launch, client, options):
+    def request(path, payload=None, method=None, **headers):
+        req = Request(host + path, None if payload is None else json.dumps(payload).encode(),
+                      {"Authorization": "Bearer " + token, "Content-Type": "application/json", **headers},
+                      method=method)
+        with http.open(req, timeout=20) as resp:
+            return json.load(resp)
+
+    def reject(path, payload, method="POST"):
+        try:
+            request(path, payload, method)
+        except HTTPError as exc:
+            assert exc.code == 400, exc.code
+            return
+        raise AssertionError("Accepted invalid write to " + path)
+
+    def rpc(method, params):
+        result = request("/mcp", dict(jsonrpc="2.0", id=1, method=method, params=params))
+        assert "error" not in result, result
+        return result["result"]
+
+    def mcp(name, **args):
+        out = rpc("tools/call", dict(name=name, arguments=args))
+        assert not out.get("isError"), out
+        return json.loads(out["content"][0]["text"])
+
+    def cli(*args, data=""):
+        return subprocess.check_output([client, *args], text=True, input=data, timeout=30,
+                                      env={"RILL_HOST": host, "RILL_TOKEN": token})
+
+    with launch() as (host, token):
+        assert not request("/api/memories")["memories"]
+        assert not request("/api/entities")["entities"]
+        tools = {t["name"]: t["inputSchema"] for t in rpc("tools/list", {})["tools"]}
+        assert {"recall", "orient", "doc_get", "edit_memory", "list_memories"} <= tools.keys()
+        assert not {"add_edge", "get_entity", "find_entity"}.intersection(tools)
+        assert set(tools["remember"]["properties"]) == {"memory"}
+        assert {"task", "project"} == tools["orient"]["properties"].keys()
+        reject("/api/remember", {"summary": "no classification", "kind": "fact", "author": "test"})
+        reject("/api/remember", {"memory": "one", "summary": "two", "kind": "fact"})
+        reject("/api/remember", {"memory": None, "summary": "two", "kind": "fact"})
+        raw = "Fixture lantern from the CLI."
+        raw_id = json.loads(cli("remember", "--text", data=raw))["memory_id"]
+        second = mcp("remember", memory="Cobalt kayak bookkeeping.")["memory_id"]
+        assert raw in mcp("orient")["rendered"]
+        item = mcp("get_memory", memory_id=second)
+        assert item["memory"] == "Cobalt kayak bookkeeping." and "summary" not in item
+        mcp("edit_memory", memory_id=second, memory="Emerald kayak bookkeeping.", open=True)
+        briefing = cli("orient")
+        assert "Emerald kayak" in briefing and "Cobalt kayak" not in briefing
+        assert "Emerald kayak" in cli("orient", "--task", "kayak bookkeeping")
+        reject("/api/memory/" + second, {"summary": "x", "details": "other"}, "PATCH")
+        reject("/api/memory/" + second, {"memory": "x", "summary": "y"}, "PATCH")
+        assert "Emerald kayak" in cli("memory", second)
+        cli("ping")
+        saved = json.loads(cli("remember", "Navigation beacon", "--project", "fixture", "--model", "fixture-author"))["memory_id"]
+        row = json.loads(cli("memory", saved, "--json"))
+        assert row["memory"] == "Navigation beacon" and row["author"] == "fixture-author"
+        assert row["project"] == "fixture" and "summary" not in row and "details" not in row
+        cli("edit-memory", saved, "--memory", "Updated beacon", "--pinned")
+        assert "Updated beacon" in cli("memory", saved)
+        assert raw in cli("memories") and raw in cli("memory", raw_id)
+        assert raw in cli("recall", "fixture lantern") and raw in cli("orient")
+        assert "beacon" in cli("orient", "--project", "fixture")
+        cli("edit-memory", saved, "--pinned=false", "--due", "2099-01-01")
+        assert "beacon" not in cli("orient", "--project", "fixture")
+        cli("edit-memory", saved, "--outcome", "Done")
+        final = json.loads(cli("memory", saved, "--json"))
+        assert not final["pinned"] and not final["open"] and final["outcome"] == "Done"
+        cli("forget", saved)
+        print("CLI passed. Capture, headers, read, pin, scope, follow-up, correction and forget.")
+        response = request("/api/recall", {"query": "fixture lantern", "explain": True})
+        assert "local" in response["trace"]["candidates"], response["trace"]
+        assert not response["trace"].get("unavailable"), response["trace"]
+        assert response["memories"][0]["memory"] == raw and "summary" not in response["memories"][0]
+        if options.swift:
+            swift = docker("run", "-i", "--rm", "--network", "host", "--user", "1000:1000",
+                           "-v", str(options.swift.resolve()) + ":/check:ro", "swift:6.1-noble",
+                           "/check", host.rsplit(":", 1)[-1], input=token + "\n")
+            print(swift)
+            corrected = mcp("get_memory", memory_id=raw_id)
+            assert corrected["memory"].endswith("preserved suffix\n") and corrected["original"] == raw
+            assert not corrected["pinned"]
+        if options.web:
+            subprocess.run(["node", here / "web-check.mjs", host], check=True, input=token,
+                           text=True, env={k: os.environ[k] for k in ("HOME", "PATH", "CHROMIUM_PATH") if k in os.environ})
+        assert "Emerald kayak" in cli("recall", "Emerald kayak", "--strategy", "literal")
+        cli("forget", second)
+        assert "Emerald kayak" not in cli("orient")
+        assert "Emerald kayak" not in cli("recall", "kayak")
+        print("MCP passed. Single-field input, task briefing, keyword and local recall, correction, forget.")
+    with launch(ranking=False) as (host, token):
+        assert raw_id in cli("memories", "--json")
+        cli("edit-memory", raw_id, "--memory", "Fallback lantern")
+        assert "Fallback lantern" in cli("recall", "lantern")
+        cli("remember", "Navigation beacon")
+    with launch() as (host, token):
+        assert "Fallback lantern" in cli("memory", raw_id)
+        assert "Navigation beacon" in cli("memories")
+        cli("forget", raw_id)
+        assert raw_id not in cli("memories", "--json")
+        print("Passed worker shutdown, writes in keyword mode and re-enabling ranking.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image")
+    parser.add_argument("--swift", type=Path, help="Linux sidecar check executable")
+    parser.add_argument("--web", action="store_true")
+    opts = parser.parse_args()
+    with fixture(opts.image) as instance:
+        check(*instance, opts)

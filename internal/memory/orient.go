@@ -55,6 +55,7 @@ func isRecencyGatedPredicate(pred string) bool {
 
 // OrientQuery is the input to Orient().
 type OrientQuery struct {
+	Task       string `json:"task,omitempty"`    // optional work description in free-form mode
 	Project    string `json:"project,omitempty"` // optional scope; empty = global
 	ForceRegen bool   `json:"force_regen,omitempty"`
 }
@@ -73,6 +74,9 @@ type OrientResult struct {
 // (never cached — see spliceDelta) and spliced into the body regardless of
 // whether the rest of the render came from cache.
 func (s *Store) Orient(ctx context.Context, q OrientQuery) (*OrientResult, error) {
+	if s.Freeform() {
+		return s.brief(ctx, q)
+	}
 	scope := "global"
 	if q.Project != "" {
 		scope = "project:" + q.Project
@@ -1414,17 +1418,21 @@ type ruleRow struct {
 	Project string `json:"project"`
 }
 
-// fetchActiveRules returns kind=rule memories for the rules section of orient.
-// Rules are just memories with kind='rule'. Newest first.
-func (s *Store) fetchActiveRules(ctx context.Context, project string) ([]ruleRow, error) {
+func activeRulesSQL(project string) string {
 	filters := []string{"is_active = true", "kind = 'rule'"}
 	if project != "" {
 		filters = append(filters, fmt.Sprintf("(project = %s OR project IS NONE)", EscapeStr(project)))
 	} else {
 		filters = append(filters, "project IS NONE")
 	}
-	stmt := fmt.Sprintf(`SELECT summary AS content, project, created_at FROM memory WHERE %s ORDER BY created_at DESC LIMIT 30;`,
+	return fmt.Sprintf(`SELECT summary AS content, project, created_at FROM memory WHERE %s ORDER BY created_at DESC LIMIT 30;`,
 		strings.Join(filters, " AND "))
+}
+
+// fetchActiveRules returns kind=rule memories for the rules section of orient.
+// Rules are just memories with kind='rule'. Newest first.
+func (s *Store) fetchActiveRules(ctx context.Context, project string) ([]ruleRow, error) {
+	stmt := activeRulesSQL(project)
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		return nil, err

@@ -4,10 +4,9 @@
 // memory kind / entity type / project to the right var() reference, and owns
 // the canonical display order.
 //
-// The 8 memory kinds and 7 entity types are the closed sets defined by the Go
-// backend (internal/memory/types.go). Keep these in sync with that enum.
+// Include the note storage kind when browsing alongside the structured kinds.
 
-export const KINDS = ['decision', 'preference', 'insight', 'procedure', 'fact', 'identity', 'rule', 'idea'];
+export const KINDS = ['decision', 'preference', 'insight', 'procedure', 'fact', 'identity', 'rule', 'idea', 'note'];
 export const ENTITY_TYPES = ['person', 'project', 'tool', 'organization', 'place', 'preference', 'concept'];
 
 /** CSS var for a memory kind's color (e.g. kindColor('fact') → 'var(--k-fact)'). */

@@ -77,6 +77,12 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 		out.KPIs.Memories += kindCounts[string(k)]
 	}
 
+	// A note is a storage format, outside the caller-declared semantic kinds.
+	if n := kindCounts["note"]; n > 0 {
+		out.KindBreakdown = append(out.KindBreakdown, CountItem{ID: "note", Count: n})
+		out.KPIs.Memories += n
+	}
+
 	// ---- breakdown by project (+ projects KPI) ----
 	projCounts, err := s.groupCount(ctx, "memory", "project", "is_active = true")
 	if err != nil {
@@ -194,9 +200,9 @@ func (s *Store) buildTimeSeries(ctx context.Context, days int, out *StatsResult)
 
 	// Per-day, per-kind increments + per-day total; plus pre-window baselines
 	// so cumulative starts from the true total at the window's left edge.
-	perDay := map[string][]int{}        // kind -> daily increments within window
-	baseline := map[string]int{}        // kind -> count strictly before the window
-	heat := make([]int, n)              // daily total within window
+	perDay := map[string][]int{} // kind -> daily increments within window
+	baseline := map[string]int{} // kind -> count strictly before the window
+	heat := make([]int, n)       // daily total within window
 	for _, k := range ValidKinds {
 		perDay[string(k)] = make([]int, n)
 	}

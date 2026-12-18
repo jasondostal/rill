@@ -19,9 +19,11 @@ import (
 // Every request attaches Authorization: Bearer <RILL_TOKEN> so the server's
 // auth middleware accepts the call. The CLI never speaks to SurrealDB directly.
 type restClient struct {
-	host  string
-	token string
-	http  *http.Client
+	project string
+	model   string
+	host    string
+	token   string
+	http    *http.Client
 }
 
 const defaultRillHost = "http://localhost:8080"
@@ -78,6 +80,13 @@ func (c *restClient) do(ctx context.Context, method, path string, body, out any)
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Agent-Harness", "rill-cli")
+	if c.project != "" {
+		req.Header.Set("X-Rill-Project", c.project)
+	}
+	if c.model != "" {
+		req.Header.Set("X-LLM-Model", c.model)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

@@ -1,0 +1,235 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from test_evidence import FixedModel, note
+
+from evidence.candidates import (
+    additional_matches,
+    cover_question,
+    keep_direct,
+    on_topic,
+)
+from evidence.client import rank_sources
+from evidence.index import Index
+from evidence.search import TASK_CHARS, TASK_HITS, pack
+from evidence.titles import declarations, former_subject, named_release, same_scope
+
+
+class TitleTests(unittest.TestCase):
+    def index(self, *notes):
+        idx = Index(list(notes), FixedModel())
+        self.addCleanup(idx.close)
+        return idx
+
+    def test_require_explicit_names_and_unique_subjects(self):
+        a = note(1, "North Ridge was renamed Redwood.")
+        b = note(2, "Redwood (formerly North Ridge) opens in June.")
+        self.assertEqual([x.source for x in declarations([a, b])], [2])
+        self.assertFalse(declarations([a, note(3, "South Ridge was renamed Redwood.")]))
+        self.assertFalse(declarations([a, note(3, "North Ridge was renamed Cedar.")]))
+        self.assertFalse(
+            declarations([note(1, "We might rename North Ridge to Redwood.")])
+        )
+        self.assertFalse(declarations([note(1, "The app's working name is Pine.")]))
+        names = declarations([note(1, "The lake trail's working name is Pine.")])
+        self.assertEqual([(x.name, x.subject) for x in names], [("Pine", "lake trail")])
+
+    def test_scope_is_not_a_bag_of_stop_words(self):
+        idx = self.index(
+            note(1, "Old", "A"),
+            note(2, "New", "B"),
+            note(3, "X", "bird-watching"),
+            note(4, "Y", "Bird_Watching"),
+        )
+        self.assertFalse(same_scope(idx, 1, 2))
+        self.assertTrue(same_scope(idx, 3, 4))
+
+    def test_only_prior_visible_mentions_and_a_positive_match(self):
+        old1 = note(1, "Lake trail is free", "A")
+        old2 = note(2, "Lake trail charges at night", "A")
+        declaration = note(3, "The lake trail's working name is Pine.", "A")
+        later = note(4, "Another lake trail is closed", "A")
+        other = note(5, "No fee at this lake trail", "B")
+        task = "Are there fees for Pine?"
+        idx = self.index(old1, old2, declaration, later, other)
+        src, choices = former_subject(idx, task)
+        self.assertEqual(src, 3)
+        self.assertEqual(set(choices), {1, 2})
+        self.assertIsNone(former_subject(idx, "Pine"))
+        self.assertIsNone(former_subject(idx, "What about Pine 2.1?"))
+        self.assertIsNone(former_subject(idx, "What about Pinecone?"))
+        self.assertIsNone(former_subject(self.index(old1, declaration, later), task))
+        self.assertIsNone(
+            former_subject(self.index(old1, note(2, old2.body, "B"), declaration), task)
+        )
+        with patch.object(idx.model, "rerank", return_value=[-1.0, -0.1]):
+            self.assertIsNone(former_subject(idx, task))
+        hits, _, suppressed = rank_sources(
+            idx, (), "Any fees for Pine Mariner?", "orient", False, "nearby", 2600, 5
+        )
+        self.assertTrue(suppressed)
+        self.assertEqual(hits, [])
+
+    def test_naming_source_retained_in_tiny_view(self):
+        idx = self.index(
+            note(1, "Lake trail is free"),
+            note(2, "Lake trail charges at night"),
+            note(3, "The lake trail's working name is Pine."),
+        )
+        hits, _, _ = rank_sources(
+            idx, (), "Is Pine free?", "orient", False, "nearby", 2600, 5
+        )
+        self.assertEqual([h.id for h in hits if h.via == "naming source"], [3])
+        self.assertEqual({h.id for h in hits}, {1, 2, 3})
+
+    def test_releases_reject_partial_numbers_and_ambiguous_names(self):
+        leads = [
+            "Oak Town 1.4.1 shipped.",
+            "Oak Town 1.40 shipped.",
+            "Public 1.4 is next.",
+            "North 1.4 beta.",
+            "Other work.",
+            "Oak Town v1.4 tested.",
+            "Oak Town 1.4 complete.",
+        ]
+        idx = self.index(*(note(i, txt) for i, txt in enumerate(leads, 1)))
+        old = [1, 2, 3, 4, 5]
+
+        def check(task):
+            return named_release(idx, task, idx.ids, old, {})[0]
+
+        self.assertEqual(
+            check("Is the 1.4 public release of Oak Town ready?"), [1, 2, 6, 7, 3]
+        )
+        self.assertEqual(check("Oak Town v1.4"), [1, 2, 6, 7, 3])
+        self.assertEqual(check("What shipped in Oak Town 1.40?"), old)
+        self.assertEqual(check("What about Oak Town and North 1.4?"), old)
+        self.assertEqual(check("What changed from 1.4 to 1.4.1 in Oak Town?"), old)
+        self.assertEqual(check("Is 1.4 ready for Town?"), old)
+
+    def test_briefing_preserves_leads_and_redistributes_room(self):
+        idx = self.index(*(note(i, "🌊" * 1800) for i in range(1, 6)), note(6, "short"))
+
+        def lengths(ids, budget=2600, briefing=True):
+            return [
+                len(h.excerpt) for h in pack(idx, ids, {}, 5, budget, briefing=briefing)
+            ]
+
+        ids = [1, 2, 3, 4, 5]
+        self.assertEqual(lengths(ids), [600, 600, 600, 400, 400])
+        self.assertEqual(lengths(ids, briefing=False), [520] * 5)
+        self.assertEqual(lengths(ids, 600), [120] * 5)
+        mixed = lengths([1, 6, 3, 4, 5])
+        self.assertEqual(sum(mixed), 2600)
+        self.assertEqual(mixed[1], 5)
+        self.assertGreater(mixed[0], 600)
+        self.assertGreater(mixed[3], 400)
+
+    def test_primary_sources_survive_before_short_previews(self):
+        idx = self.index(*(note(i, "🌊" * 1800 + " exception") for i in range(1, 9)))
+        rows = pack(idx, idx.ids, {}, TASK_HITS, TASK_CHARS, briefing=True)
+        self.assertEqual([h.id for h in rows], idx.ids)
+        for h in rows[:5]:
+            self.assertEqual(h.excerpt, idx.notes[h.id].body)
+        for h in rows[5:]:
+            self.assertEqual(h.excerpt, "🌊" * 599 + "…")
+        idx = self.index(
+            note(1, "🌊" * 35000), *(note(i, "🌲" * 1000) for i in range(2, 9))
+        )
+        rows = pack(idx, idx.ids, {}, TASK_HITS, TASK_CHARS, briefing=True)
+        self.assertEqual(sum(len(h.excerpt) for h in rows), TASK_CHARS)
+        self.assertEqual([len(h.excerpt) for h in rows[1:]], [1000] * 4 + [600] * 3)
+
+    def test_extra_matches_need_votes_and_support(self):
+        idx = self.index(*(note(i, "Lake report") for i in range(1, 10)))
+        f = {k: np.zeros(9) for k in ("raw", "bm", "cos", "head", "overlap")}
+        f["cos"][5:] = [0.24, 0.46, 0.58, 0.65]
+        f["head"][5:] = [0.29, 0.51, 0, 0.67]
+        f["bm"][8] = 0.9
+        old = idx.ids[:5]
+        # 6 is weak even with two votes. 8 has just one vote. 9 has three.
+        self.assertEqual(additional_matches(idx, f, idx.ids, old, 3), [9, 7])
+        self.assertEqual(additional_matches(idx, f, idx.ids, old, 1), [9])
+        self.assertEqual(additional_matches(idx, f, idx.ids[:-1], old, 3), [7])
+        self.assertEqual(old, idx.ids[:5])
+
+    def test_preview_on_a_named_subject_needs_a_connection(self):
+        idx = self.index(
+            note(1, "Lake gate hours.", "opening"),
+            note(2, "Lake parking fees.", "parking"),
+            note(3, "Pine conservatory.", "other"),
+            note(4, "Lakeshore shed.", "equipment"),
+            note(5, "Lake camping is free.", "camping"),
+            note(6, "Pine gate hours.", "other"),
+        )
+        shown = [1, 2]
+        extra = [3, 4, 5]
+        # Preserve a differently worded semantic neighbor and a literal
+        # mention. An unrelated title should not fill up the spare space.
+        self.assertEqual(
+            on_topic(idx, "What are the Lake hours?", shown, extra), [4, 5]
+        )
+        self.assertEqual(shown, [1, 2])
+        self.assertEqual(on_topic(idx, "Compare Lake and Pine.", shown, extra), extra)
+        self.assertEqual(on_topic(idx, "Which gate opens first?", shown, extra), extra)
+        self.assertEqual(on_topic(idx, "Where is Lake?", [1], [3]), [3])
+
+    def test_compound_question_keeps_direct_evidence_for_both_parts(self):
+        idx = self.index(
+            note(1, "Lake gate schedule. Parking is free."),
+            note(2, "Lake gate admission fee."),
+            note(3, "Lake gate renovation."),
+            note(4, "Lake gate. Boat permits are sold at the marina."),
+            note(5, "Bus lanes on the highway."),
+        )
+        q = "Which parking fee applies at Lake gate? Where can I buy boat permits?"
+        keep = [1, 2, 3, 4, 5]
+        direct = [1, 4, 2, 3, 5]
+        self.assertEqual(cover_question(idx, q, direct, keep, {})[0], [1, 2, 4, 3, 5])
+        self.assertEqual(cover_question(idx, q, keep, keep, {})[0], keep)
+        self.assertEqual(
+            cover_question(idx, q, direct, keep, {3: ("naming source", None)})[0], keep
+        )
+        self.assertEqual(
+            cover_question(idx, q + " Renovation details?", direct, keep, {})[0], keep
+        )
+        self.assertEqual(
+            cover_question(idx, "Parking and bus lanes?", [1, 2, 5], keep, {})[0], keep
+        )
+
+    def test_keep_direct_respects_coverage_and_version(self):
+        idx = self.index(
+            *(
+                note(i, t)
+                for i, t in enumerate(
+                    ("One", "Two", "Three", "Four", "Five", "June fee", "Gate", "Last"),
+                    1,
+                )
+            )
+        )
+        signals = {
+            k: np.array([9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0])
+            for k in ("bm", "cos", "head", "overlap")
+        }
+        old = [1, 2, 6, 7, 8]
+
+        def rank(q, via={}):
+            return keep_direct(idx, q, signals, idx.ids, old, via)[0]
+
+        self.assertEqual(rank("trail"), old)
+        signals["bm"][3] = 10
+        self.assertEqual(rank("trail"), old)
+        signals["head"][3] = 10
+        self.assertEqual(rank("trail"), [1, 2, 4, 7, 8])
+        self.assertEqual(rank("June fee"), old)
+        # A semantic match cannot evict a direct third choice that
+        # carries an upgrade condition or other part of the task.
+        protected = [1, 2, 3, 6, 7]
+        self.assertEqual(
+            keep_direct(idx, "trail", signals, idx.ids, protected, {})[0],
+            [1, 2, 3, 4, 7],
+        )
+        self.assertEqual(
+            rank("trail", {6: ("same version, latest filing", 1)}), [1, 2, 6, 4, 8]
+        )

@@ -1,46 +1,37 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '$lib/api.js';
+  import { GLOBAL_PROJECT } from '$lib/colors.js';
   import { prefs } from '$lib/prefs.js';
-  import X from '@lucide/svelte/icons/x';
   import Check from '@lucide/svelte/icons/check';
 
   let projects = $state([]);
-  let selected = $state(prefs.projects);
+  let selected = $state(prefs.projects.slice(0, 1));
   let open = $state(false);
   let search = $state('');
   let container;
 
   onMount(async () => {
     try {
-      // Was: api.boot() — that endpoint never existed, so the sidebar was
-      // always empty. /api/projects returns the distinct project list.
-      const resp = await api.projects();
-      if (resp?.projects) {
-        projects = resp.projects.map(p => p.project).sort();
-      }
+      const stats = await api.stats();
+      projects = (stats.project_breakdown || []).map(p => p.id).filter(p => p !== GLOBAL_PROJECT).sort();
     } catch { /* fallback */ }
   });
 
   function toggle(p) {
-    if (selected.includes(p)) {
-      selected = selected.filter(s => s !== p);
-    } else {
-      selected = [...selected, p];
-    }
+    selected = selected.includes(p) ? [] : [p];
+    open = false;
+    search = '';
     prefs.projects = selected;
     window.dispatchEvent(new CustomEvent('project-changed', { detail: { projects: selected } }));
   }
 
   function clearAll() {
     selected = [];
+    open = false;
+    search = '';
     prefs.projects = [];
     window.dispatchEvent(new CustomEvent('project-changed', { detail: { projects: [] } }));
-  }
-
-  function remove(p, e) {
-    e.stopPropagation();
-    toggle(p);
   }
 
   let filtered = $derived(
@@ -90,7 +81,6 @@
         {#each selected as p}
           <span class="chip">
             {p}
-            <button class="chip-x" onclick={(e) => remove(p, e)}><X size={12} /></button>
           </span>
         {/each}
       </div>
@@ -114,7 +104,6 @@
           bind:value={search}
           placeholder="Filter projects…"
           class="search-input"
-          autofocus
         />
         {#if selected.length > 0}
           <button class="clear-all" onclick={clearAll}>Clear all</button>
@@ -160,11 +149,6 @@
     border-radius: 4px; font-size: 0.72rem; font-weight: 500;
     max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .chip-x {
-    background: none; border: none; color: inherit; cursor: pointer;
-    font-size: 0.85rem; padding: 0 0.15rem; opacity: 0.7; flex-shrink: 0;
-  }
-  .chip-x:hover { opacity: 1; }
 
   .chevron { flex-shrink: 0; opacity: 0.5; transition: transform 0.15s; }
   .chevron.rotated { transform: rotate(180deg); }

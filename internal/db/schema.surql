@@ -16,14 +16,17 @@
 -- ------------------------------------------------------------
 
 DEFINE TABLE IF NOT EXISTS memory SCHEMAFULL;
-DEFINE FIELD IF NOT EXISTS summary       ON memory TYPE string
-    ASSERT string::len($value) > 0 AND string::len($value) <= 600;
+-- A free-form note has a body. Its summary and event date may be unknown.
+DEFINE FIELD IF NOT EXISTS body ON memory TYPE option<string>
+    ASSERT IF $this.kind = 'note' THEN $value != NONE AND string::len($value) > 0 ELSE $value = NONE END;
+DEFINE FIELD OVERWRITE summary ON memory TYPE option<string>
+    ASSERT IF $this.kind = 'note' THEN $value = NONE ELSE $value != NONE AND string::len($value) > 0 END;
 DEFINE FIELD IF NOT EXISTS details       ON memory TYPE option<string>;            -- no length cap
 -- OVERWRITE (not IF NOT EXISTS) so existing DBs widen the allowed-kind set on
 -- boot — IF NOT EXISTS no-ops on a field that already exists. 'idea' is the
 -- "look into / todo" kind added for the macOS sidecar's capture flow.
 DEFINE FIELD OVERWRITE kind          ON memory TYPE string
-    ASSERT $value IN ['decision', 'preference', 'insight', 'procedure', 'fact', 'identity', 'rule', 'idea'];
+    ASSERT $value IN ['decision', 'preference', 'insight', 'procedure', 'fact', 'identity', 'rule', 'idea', 'note'];
 DEFINE FIELD IF NOT EXISTS tags          ON memory TYPE array<string> DEFAULT [];
 DEFINE FIELD IF NOT EXISTS author        ON memory TYPE string;                    -- '<human-handle>' | 'claude' | named-agent
 DEFINE FIELD IF NOT EXISTS project       ON memory TYPE option<string>;            -- nullable; null = global
@@ -31,7 +34,8 @@ DEFINE FIELD IF NOT EXISTS valence       ON memory TYPE option<string>
     ASSERT $value = NONE OR $value IN ['positive', 'negative', 'neutral'];
 
 -- Bi-temporal validity (mirrors the edge model)
-DEFINE FIELD IF NOT EXISTS valid_from    ON memory TYPE datetime DEFAULT time::now();
+-- A capture has a recording time. Its event time may be unknown.
+DEFINE FIELD OVERWRITE valid_from ON memory TYPE option<datetime>;
 DEFINE FIELD IF NOT EXISTS valid_until   ON memory TYPE option<datetime>;
 DEFINE FIELD IF NOT EXISTS superseded_by ON memory TYPE option<record<memory>>;
 
@@ -46,14 +50,71 @@ DEFINE FIELD IF NOT EXISTS outcome       ON memory TYPE option<string>;     -- o
 DEFINE FIELD IF NOT EXISTS created_at    ON memory TYPE datetime DEFAULT time::now();
 DEFINE FIELD IF NOT EXISTS updated_at    ON memory TYPE datetime DEFAULT time::now();
 
--- Vector index over `summary` only (not details). 1536-dim, cosine.
+-- The application only appends events. The memory row is the current searchable view.
+DEFINE TABLE IF NOT EXISTS memory_event SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS memory_id   ON memory_event TYPE record<memory> READONLY;
+DEFINE FIELD IF NOT EXISTS action      ON memory_event TYPE string READONLY ASSERT $value IN ['capture', 'edit', 'forget'];
+DEFINE FIELD IF NOT EXISTS recorded_at ON memory_event TYPE datetime READONLY;
+DEFINE FIELD IF NOT EXISTS body        ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS patch       ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS channel     ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS caller      ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS model       ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS harness     ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS project     ON memory_event TYPE option<string> READONLY;
+DEFINE INDEX IF NOT EXISTS idx_event_history ON memory_event FIELDS memory_id, recorded_at;
+DEFINE FIELD IF NOT EXISTS origin ON memory TYPE option<record<memory_event>> READONLY;
+
+-- Vector index over the whole note or a structured memory summary.
 DEFINE FIELD IF NOT EXISTS embedding     ON memory TYPE option<array<float>>;
 DEFINE INDEX IF NOT EXISTS idx_memory_emb ON memory FIELDS embedding HNSW DIMENSION 1536 DIST COSINE;
 
--- FTS over summary + details + tags (separate so we can score them differently)
+-- Full-text search over notes, summaries and details.
 DEFINE ANALYZER IF NOT EXISTS ascii TOKENIZERS blank,class FILTERS ascii,lowercase;
+DEFINE INDEX IF NOT EXISTS idx_memory_fts_body ON memory FIELDS body FULLTEXT ANALYZER ascii BM25;
 DEFINE INDEX IF NOT EXISTS idx_memory_fts_summary ON memory FIELDS summary FULLTEXT ANALYZER ascii BM25;
 DEFINE INDEX IF NOT EXISTS idx_memory_fts_details ON memory FIELDS details FULLTEXT ANALYZER ascii BM25;
+
+-- Trial dreaming. Manifests reference exact revisions. A separate publication
+-- pointer selects one reviewed run per scope. Derived text never enters memory.
+DEFINE TABLE IF NOT EXISTS dream_run SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS project ON dream_run TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS cutoff ON dream_run TYPE datetime READONLY;
+DEFINE FIELD IF NOT EXISTS prompt_version ON dream_run TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS inputs ON dream_run TYPE array<object> READONLY;
+DEFINE FIELD IF NOT EXISTS inputs.*.memory_id ON dream_run TYPE string;
+DEFINE FIELD IF NOT EXISTS inputs.*.same_text_as ON dream_run TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS inputs.*.revision ON dream_run TYPE string;
+
+DEFINE TABLE IF NOT EXISTS dream_output SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS model ON dream_output TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS settings ON dream_output TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS seed ON dream_output TYPE option<int> READONLY;
+DEFINE FIELD IF NOT EXISTS cost_usd ON dream_output TYPE option<float> READONLY;
+DEFINE FIELD IF NOT EXISTS submitted_at ON dream_output TYPE datetime DEFAULT time::now() READONLY;
+
+DEFINE TABLE IF NOT EXISTS dream_finding SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS run_id ON dream_finding TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS project ON dream_finding TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS ordinal ON dream_finding TYPE int READONLY;
+DEFINE FIELD IF NOT EXISTS kind ON dream_finding TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS scope ON dream_finding TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS earlier ON dream_finding TYPE array<string> READONLY;
+DEFINE FIELD IF NOT EXISTS exceptions ON dream_finding TYPE array<string> READONLY;
+DEFINE FIELD IF NOT EXISTS section ON dream_finding TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS text ON dream_finding TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS sources ON dream_finding TYPE array<string> READONLY;
+DEFINE FIELD IF NOT EXISTS contrary ON dream_finding TYPE array<string> READONLY;
+DEFINE INDEX IF NOT EXISTS idx_finding_run ON dream_finding FIELDS run_id, ordinal UNIQUE;
+DEFINE INDEX IF NOT EXISTS idx_finding_scope ON dream_finding FIELDS scope FULLTEXT ANALYZER ascii BM25;
+DEFINE INDEX IF NOT EXISTS idx_finding_text ON dream_finding FIELDS text FULLTEXT ANALYZER ascii BM25;
+
+DEFINE TABLE IF NOT EXISTS dream_head SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS project ON dream_head TYPE string;
+DEFINE FIELD IF NOT EXISTS run_id ON dream_head TYPE string;
+DEFINE FIELD IF NOT EXISTS published_at ON dream_head TYPE datetime;
+DEFINE FIELD IF NOT EXISTS published_by ON dream_head TYPE string;
+DEFINE INDEX IF NOT EXISTS idx_dream_project ON dream_head FIELDS project UNIQUE;
 
 DEFINE INDEX IF NOT EXISTS idx_memory_kind ON memory FIELDS kind;
 DEFINE INDEX IF NOT EXISTS idx_memory_project ON memory FIELDS project;

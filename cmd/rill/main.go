@@ -89,6 +89,8 @@ func main() {
 		os.Exit(1)
 	}
 	rilllog.Logger().Info("memory store connected")
+	stopLocal := memStore.StartLocalRecall(rootCtx)
+	defer stopLocal()
 
 	// Document store — standalone markdown docs. Shares the WebSocket DB handle
 	// (not memory's HTTP /sql client) so large bodies ride as bound params past
@@ -164,7 +166,7 @@ func main() {
 	// MCP tool registry.
 	registry := mcp.NewRegistry()
 	mcptools.RegisterMemoryTools(registry, memStore)
-	rilllog.Logger().Info("mcp: memory tools registered (remember, recall, orient, add_edge, close_edge, list_entities, get_entity, find_entity, list_memories, get_memory, promote, demote, forget, merge_entity)")
+	rilllog.Logger().Info("mcp: memory tools registered", "count", len(registry.Discover()), "freeform", memStore.Freeform())
 	mcptools.RegisterDocumentTools(registry, docStore)
 	rilllog.Logger().Info("mcp: document tools registered (doc_put, doc_get, doc_list, doc_delete)")
 

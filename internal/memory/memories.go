@@ -23,27 +23,34 @@ type ListMemoriesQuery struct {
 
 // MemoryRow is the projection used in the time-ordered browse list.
 type MemoryRow struct {
-	ID        string     `json:"id"`
-	Summary   string     `json:"summary"`
-	Details   string     `json:"details,omitempty"`
-	Kind      string     `json:"kind"`
-	Tags      []string   `json:"tags,omitempty"`
-	Author    string     `json:"author"`
-	Project   string     `json:"project,omitempty"`
-	Valence   string     `json:"valence,omitempty"`
-	Pinned    bool       `json:"pinned"`
-	Open      bool       `json:"open"` // ★ open loop; NONE on unmigrated rows unmarshals to false
-	OpenedAt  *time.Time `json:"opened_at,omitempty"`
-	DueAt     *time.Time `json:"due_at,omitempty"`    // tickler date on an open loop
-	ClosedAt  *time.Time `json:"closed_at,omitempty"` // when the loop was closed
-	Outcome   string     `json:"outcome,omitempty"`   // how it ended
-	IsActive  bool       `json:"is_active"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID         string     `json:"id"`
+	Memory     string     `json:"memory,omitempty"`
+	Summary    string     `json:"summary,omitempty"`
+	Details    string     `json:"details,omitempty"`
+	Kind       string     `json:"kind"`
+	Tags       []string   `json:"tags,omitempty"`
+	Author     string     `json:"author,omitempty"`
+	Project    string     `json:"project,omitempty"`
+	Valence    string     `json:"valence,omitempty"`
+	Pinned     bool       `json:"pinned"`
+	Open       bool       `json:"open"` // ★ open loop; NONE on unmigrated rows unmarshals to false
+	OpenedAt   *time.Time `json:"opened_at,omitempty"`
+	DueAt      *time.Time `json:"due_at,omitempty"`    // tickler date on an open loop
+	ClosedAt   *time.Time `json:"closed_at,omitempty"` // when the loop was closed
+	Outcome    string     `json:"outcome,omitempty"`   // how it ended
+	IsActive   bool       `json:"is_active"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	ValidFrom  *time.Time `json:"valid_from,omitempty"`
+	ValidUntil *time.Time `json:"valid_until,omitempty"`
+	Source     string     `json:"source,omitempty"`
+	Origin     string     `json:"origin,omitempty"`
 }
 
 // MemoryDetail is the full payload for the memory detail page.
 type MemoryDetail struct {
 	MemoryRow
+	Original          string      `json:"original,omitempty"`
 	MentionedEntities []EntityRef `json:"mentioned_entities"`
 }
 
@@ -78,8 +85,9 @@ func (s *Store) ListMemories(ctx context.Context, q ListMemoriesQuery) ([]Memory
 	}
 
 	stmt := fmt.Sprintf(`SELECT
-		id, summary, details, kind, tags, author, project, valence,
-		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at
+		id, body AS memory, summary, details, kind, tags, author, project, valence,
+		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at, updated_at,
+        valid_from, valid_until, origin, origin.channel AS source
 		FROM memory
 		WHERE %s
 		ORDER BY created_at DESC
@@ -100,8 +108,9 @@ func (s *Store) ListMemories(ctx context.Context, q ListMemoriesQuery) ([]Memory
 }
 
 // EditMemoryPatch is a partial update of a memory's mutable fields.
-// Only non-nil fields are applied. Author is required for audit.
+// Only non-nil fields are applied. Free-form edits take attribution from context.
 type EditMemoryPatch struct {
+	Memory  *string  `json:"memory,omitempty"`
 	Summary *string  `json:"summary,omitempty"`
 	Details *string  `json:"details,omitempty"`
 	Tags    []string `json:"tags,omitempty"`    // nil = leave; empty slice = clear
@@ -111,10 +120,11 @@ type EditMemoryPatch struct {
 	Open    *bool    `json:"open,omitempty"`    // ★ toggle; nil = leave. false closes the loop (opened_at retained)
 	Due     *string  `json:"due,omitempty"`     // YYYY-MM-DD or RFC3339; "" clears. Setting a date (re)opens the loop — that is a snooze.
 	Outcome *string  `json:"outcome,omitempty"` // how the loop ended; setting it closes the loop. "" clears.
-	Author  string   `json:"author"`
+	Author  string   `json:"author,omitempty"`
 }
 
-// EditMemory patches mutable fields on an existing memory. If Summary changes,
+// EditMemory appends an edit event for free-form notes and updates the current
+// projection. For structured memories, if Summary changes,
 // the embedding is recomputed (so vector recall stays accurate). The memory's
 // updated_at is bumped. Affected entities' derived_cards are re-rendered
 // (because the projected content may have changed). Orient cache is invalidated.
@@ -129,7 +139,7 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 	if err := safeRecordID(memID); err != nil {
 		return nil, err
 	}
-	if patch.Author == "" {
+	if !s.Freeform() && patch.Author == "" {
 		return nil, errs("author is required for an EditMemory call")
 	}
 
@@ -147,6 +157,12 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 	// is the explicitly-patched details if present, else the memory's existing
 	// details. summaryPatch/detailsPatch carry the effective values.
 	summaryPatch, detailsPatch := patch.Summary, patch.Details
+	if before.Origin != "" && (summaryPatch != nil || detailsPatch != nil || patch.Tags != nil || patch.Valence != nil || patch.Author != "") {
+		return nil, errs("a note accepts memory, project, pinned, open, due or outcome")
+	}
+	if patch.Memory != nil && (before.Origin == "" || strings.TrimSpace(*patch.Memory) == "") {
+		return nil, errs("a replacement memory must be non-blank and target a note")
+	}
 	if summaryPatch != nil && utf8.RuneCountInString(*summaryPatch) > summaryTarget {
 		base := before.Details
 		if detailsPatch != nil {
@@ -158,6 +174,9 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 	}
 
 	var sets []string
+	if patch.Memory != nil {
+		sets = append(sets, "body = "+EscapeStr(*patch.Memory))
+	}
 	if summaryPatch != nil {
 		sets = append(sets, fmt.Sprintf("summary = %s", EscapeStr(*summaryPatch)))
 	}
@@ -241,10 +260,16 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 		patch.Tags != nil || patch.Valence != nil || patch.Project != nil
 	orientAffecting := contentChanged || openPatch != nil || patch.Due != nil || patch.Outcome != nil
 
-	if summaryPatch != nil {
-		if emb := s.embedForWrite(ctx, *summaryPatch); emb != nil {
+	embedText := summaryPatch
+	if patch.Memory != nil {
+		embedText = patch.Memory
+	}
+	if embedText != nil {
+		if emb := s.embedForWrite(ctx, *embedText); emb != nil {
 			b, _ := json.Marshal(emb)
 			sets = append(sets, fmt.Sprintf("embedding = %s", string(b)))
+		} else if before.Origin != "" {
+			sets = append(sets, "embedding = NONE")
 		}
 	}
 
@@ -252,8 +277,24 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 		return before, nil
 	}
 
-	sets = append(sets, fmt.Sprintf("updated_at = %s", EscapeDatetime(now())))
+	ts := now()
+	sets = append(sets, fmt.Sprintf("updated_at = %s", EscapeDatetime(ts)))
 	stmt := fmt.Sprintf(`UPDATE %s SET %s;`, memID, strings.Join(sets, ", "))
+	if before.Origin != "" {
+		// Keep the submitted changes, including explicit clears, for replay.
+		data, err := json.Marshal(patch)
+		if err != nil {
+			return nil, err
+		}
+		_, event := eventInsert(ctx, memID, "edit", ts, "", string(data))
+		if err := s.commitEvent(ctx, event, stmt); err != nil {
+			return nil, err
+		}
+		if patch.Memory != nil {
+			s.local.prepareText(*patch.Memory)
+		}
+		return s.GetMemory(ctx, memID)
+	}
 	if _, err := s.db.SQL(ctx, stmt, true); err != nil {
 		return nil, fmt.Errorf("update memory: %w", err)
 	}
@@ -334,9 +375,10 @@ func (s *Store) GetMemory(ctx context.Context, memID string) (*MemoryDetail, err
 
 	// Memory row.
 	stmt := fmt.Sprintf(`SELECT
-		id, summary, details, kind, tags, author, project, valence,
-		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at
-		FROM %s;`, memID)
+		id, body AS memory, summary, details, kind, tags, author, project, valence,
+		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at, updated_at,
+        valid_from, valid_until, origin, origin.channel AS source, origin.body AS original
+		FROM %s WHERE is_active = true;`, memID)
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		return nil, err
@@ -344,7 +386,7 @@ func (s *Store) GetMemory(ctx context.Context, memID string) (*MemoryDetail, err
 	if len(res) == 0 || len(res[0].Result) == 0 {
 		return nil, nil
 	}
-	var rows []MemoryRow
+	var rows []MemoryDetail
 	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
 		return nil, err
 	}
@@ -352,7 +394,10 @@ func (s *Store) GetMemory(ctx context.Context, memID string) (*MemoryDetail, err
 		return nil, nil
 	}
 
-	detail := &MemoryDetail{MemoryRow: rows[0]}
+	detail := &rows[0]
+	if detail.Origin != "" {
+		return detail, nil
+	}
 
 	// Mentioned entities via the mentions edge.
 	entStmt := fmt.Sprintf(`SELECT

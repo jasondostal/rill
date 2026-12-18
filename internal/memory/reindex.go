@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,11 +19,12 @@ type ReindexResult struct {
 type reindexRow struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Body    string `json:"body"`
 	Summary string `json:"summary"`
 }
 
-// ReindexEmbeddings backfills vector embeddings across the corpus: memory
-// summaries and entity name(+summary) rows. With all=false it only touches rows
+// ReindexEmbeddings backfills vectors for full notes, structured summaries
+// and entity name(+summary) rows. With all=false it only touches rows
 // whose embedding IS NONE (cheap, re-runnable, the normal "we just turned the
 // embedder on" case). With all=true it re-embeds every row — use after changing
 // the embedding model, since vectors from different models aren't comparable.
@@ -67,7 +69,7 @@ func (s *Store) reindexTable(ctx context.Context, table string, isEntity, all bo
 	if !all {
 		filters = append(filters, "embedding IS NONE")
 	}
-	stmt := fmt.Sprintf(`SELECT id, name, summary FROM %s WHERE %s;`, table, strings.Join(filters, " AND "))
+	stmt := fmt.Sprintf(`SELECT id, name, body, summary FROM %s WHERE %s;`, table, strings.Join(filters, " AND "))
 	rows, err := s.fetchReindexRows(ctx, stmt)
 	if err != nil {
 		return res, err
@@ -112,7 +114,7 @@ func (s *Store) reindexTable(ctx context.Context, table string, isEntity, all bo
 // entity text and buildMemoryInsert's summary embedding.
 func reindexText(isEntity bool, r reindexRow) string {
 	if !isEntity {
-		return r.Summary
+		return cmp.Or(r.Body, r.Summary)
 	}
 	if strings.TrimSpace(r.Summary) != "" {
 		return r.Name + ". " + r.Summary

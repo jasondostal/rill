@@ -81,13 +81,13 @@ struct ThemeKnobs: Codable, Equatable {
 
 let KIND_HUES: [String: Double] = [
 	"decision": 85, "preference": 330, "insight": 195, "procedure": 255,
-	"fact": 150, "identity": 300, "rule": 30, "idea": 110,
+	"fact": 150, "identity": 300, "rule": 30, "idea": 110, "note": 225,
 ]
 let ENTITY_HUES: [String: Double] = [
 	"person": 25, "project": 255, "tool": 150, "organization": 300,
 	"place": 85, "preference": 330, "concept": 195,
 ]
-let KINDS = ["decision", "preference", "insight", "procedure", "fact", "identity", "rule", "idea"]
+let KINDS = ["note", "decision", "preference", "insight", "procedure", "fact", "identity", "rule", "idea"]
 let ENTITY_TYPES = ["person", "project", "tool", "organization", "place", "preference", "concept"]
 let ENTITY_SIGIL: [String: String] = ["person": "@", "project": "#"]
 

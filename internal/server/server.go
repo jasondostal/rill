@@ -16,6 +16,19 @@ import (
 	"github.com/jasondostal/rill/internal/memory"
 )
 
+// The authenticated caller and any self-reported model are different
+// sources of provenance. Only forward the named hints, never credentials.
+func withMemorySource(channel string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := memory.WithSource(r.Context(), memory.Source{
+			Channel: channel, Model: strings.TrimSpace(r.Header.Get("X-LLM-Model")),
+			Harness: strings.TrimSpace(r.Header.Get("X-Agent-Harness")),
+			Project: strings.TrimSpace(r.Header.Get("X-Rill-Project")),
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // Server holds the HTTP server and routes.
 type Server struct {
 	mux         *http.ServeMux
@@ -77,7 +90,7 @@ func New(mcpHandler http.Handler, authMgr *auth.Manager, database *db.DB, memSto
 	meHandler := authMgr.Middleware()(http.HandlerFunc(s.handleMe))
 	s.mux.Handle("/api/auth/me", meHandler)
 
-	limited := bodyLimitMiddleware(recoverMiddleware(mcpHandler))
+	limited := bodyLimitMiddleware(recoverMiddleware(withMemorySource("mcp", mcpHandler)))
 	authMux := authMgr.Middleware()(limited)
 	s.mux.Handle("/mcp", authMux)
 	s.mux.Handle("/api/mcp", authMux)
@@ -85,7 +98,7 @@ func New(mcpHandler http.Handler, authMgr *auth.Manager, database *db.DB, memSto
 	// Memory + document REST surface (authenticated).
 	if memStore != nil {
 		restH := newRestHandler(authMgr, database, memStore, docStore)
-		restMux := authMgr.Middleware()(restH)
+		restMux := authMgr.Middleware()(withMemorySource("rest", restH))
 		s.mux.Handle("/api/", restMux)
 	}
 

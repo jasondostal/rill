@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/jasondostal/rill/internal/embedding"
@@ -23,8 +24,10 @@ type Embedder interface {
 // (Remember, Recall, EditCard, Promote, Demote, Forget, Orient) are
 // methods on Store.
 type Store struct {
+	local    *localRanker
 	db       *Client
 	embedder Embedder
+	freeform bool
 }
 
 // New builds a Store from a Config and an embedding client.
@@ -35,18 +38,22 @@ func New(db *Client, embedder Embedder) *Store {
 	return &Store{db: db, embedder: embedder}
 }
 
-// NewFromEnv builds a Store using env-driven configs for both DB and embedder.
-// Logs the embedder's status at boot so a missing key surfaces immediately
-// rather than silently degrading recall to FTS-only (the bug that left prod
-// embedder-less for weeks).
+// NewFromEnv always serves single-field capture. An existing provider
+// key alone must never opt raw notes into remote processing.
 func NewFromEnv() *Store {
-	emb := embedding.NewClientFromEnv()
-	if key, src := embedding.LoadAPIKeyWithSource(); key == "" {
-		rilllog.Logger().Warn("embedder disabled: no API key found — recall is FTS-only, no vectors written")
-	} else {
-		rilllog.Logger().Info("embedder enabled", "source", src, "model", emb.Model())
+	db := NewClient(ConfigFromEnv())
+	if os.Getenv("RILL_LOCAL_RECALL_DIR") != "" || os.Getenv("RILL_FREEFORM_EMBEDDINGS") != "1" {
+		rilllog.Logger().Info("free-form capture enabled, local retrieval only")
+		return NewFreeform(db, nil)
 	}
-	return New(NewClient(ConfigFromEnv()), emb)
+	key, src := embedding.LoadAPIKeyWithSource()
+	if key == "" && os.Getenv("EMBEDDING_BASE_URL") == "" && os.Getenv("LLM_BASE_URL") == "" {
+		rilllog.Logger().Warn("embedder disabled: no API key found, semantic retrieval unavailable")
+		return NewFreeform(db, nil)
+	}
+	emb := embedding.NewClient(embedding.Config{APIKey: key, Model: embedding.DefaultModel(), BaseURL: embedding.BaseURL()})
+	rilllog.Logger().Info("embedder enabled", "source", src, "model", emb.Model())
+	return NewFreeform(db, emb)
 }
 
 // Ping verifies the DB is reachable.

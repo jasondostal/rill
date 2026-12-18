@@ -31,10 +31,6 @@ final class AppState: ObservableObject {
 	// Config
 	@Published var host: String { didSet { UserDefaults.standard.set(host, forKey: "rill.host") } }
 	@Published var token: String { didSet { UserDefaults.standard.set(token, forKey: "rill.token") } }
-	@Published var defaultKind: String { didSet {
-		UserDefaults.standard.set(defaultKind, forKey: "rill.defaultKind")
-		if defaultKind != oldValue { scheduleCapturePush() }
-	} }
 	@Published var defaultProject: String { didSet {
 		UserDefaults.standard.set(defaultProject, forKey: "rill.defaultProject")
 		if defaultProject != oldValue { scheduleCapturePush() }
@@ -55,35 +51,32 @@ final class AppState: ObservableObject {
 
 	// Data
 	@Published var memories: [Memory] = []
-	@Published var entities: [EntityLite] = []
 	@Published var loading = false
 	@Published var connected = false
 	@Published var errorMessage: String?
 	@Published var memCount: Int = 0
 
 	// Capture draft
+	@Published var saving = false
+	@Published var captureError: String?
 	@Published var draftText: String = ""
-	@Published var draftKind: String
-	@Published var draftEntities: [EntityLite] = []
-	@Published var draftEdges: [EdgeDecl] = []
 	@Published var freshID: String? = nil   // row to flash after save
 
 	// Search
 	@Published var searchQuery: String = ""
 	@Published var searchKind: String? = nil
+	@Published var strategy = "auto"
+	@Published var searchError: String?
+	private var searchRevision = 0
 	@Published var searchResults: [Memory] = []
 	@Published var searchEntities: [EntityLite] = []
 	@Published var searching = false
 
-	// Row expand / inline edit
-	@Published var expandedID: String? = nil
-	@Published var editingID: String? = nil
-	@Published var detailEntities: [String: [EntityLite]] = [:]
-
 	// Undo (deferred delete: server forget only fires after the window elapses)
 	@Published var undo: UndoEntry? = nil
 	private var undoTask: Task<Void, Never>? = nil
-	struct UndoEntry: Equatable { let memory: Memory; let index: Int }
+	struct UndoEntry: Equatable { let memory: Memory; let index: Int?; let searchIndex: Int?; let query: String }
+	private var pendingDeletes = Set<String>()
 
 	let theme: ThemeManager
 
@@ -97,9 +90,7 @@ final class AppState: ObservableObject {
 		// at-rest exposure as the .env it came from; no Keychain ACL prompts, no
 		// blocking SecItem call on the launch path.
 		token = d.string(forKey: "rill.token") ?? ""
-		defaultKind = d.string(forKey: "rill.defaultKind") ?? "fact"
-		defaultProject = d.string(forKey: "rill.defaultProject") ?? "rill"
-		draftKind = d.string(forKey: "rill.defaultKind") ?? "fact"
+		defaultProject = d.string(forKey: "rill.defaultProject") ?? ""
 		theme = ThemeManager(Self.loadTheme())
 	}
 
@@ -149,7 +140,6 @@ final class AppState: ObservableObject {
 			try? await Task.sleep(nanoseconds: 700_000_000)
 			guard !Task.isCancelled else { return }
 			guard let self, self.isConfigured else { return }
-			try? await self.client.updateSetting("capture.default_kind", self.defaultKind)
 			try? await self.client.updateSetting("capture.default_project", self.defaultProject)
 			SidecarLog.write("capture defaults pushed")
 		}
@@ -166,20 +156,12 @@ final class AppState: ObservableObject {
 			saveThemeLocal()
 			SidecarLog.write("theme: synced from server (\(knobs.name))")
 		}
-		if let k = map["capture.default_kind"], KINDS.contains(k), k != defaultKind {
-			defaultKindSilently(k)
-		}
 		if let p = map["capture.default_project"], p != defaultProject {
 			defaultProjectSilently(p)
 		}
 	}
 
 	// Apply server-sourced capture defaults without triggering a push-back.
-	private func defaultKindSilently(_ k: String) {
-		capturePushTask?.cancel()
-		UserDefaults.standard.set(k, forKey: "rill.defaultKind")
-		defaultKind = k; capturePushTask?.cancel()
-	}
 	private func defaultProjectSilently(_ p: String) {
 		capturePushTask?.cancel()
 		UserDefaults.standard.set(p, forKey: "rill.defaultProject")
@@ -192,14 +174,10 @@ final class AppState: ObservableObject {
 		guard isConfigured else { connected = false; SidecarLog.write("refresh: not configured (host/token empty)"); return }
 		loading = true; errorMessage = nil
 		do {
-			async let mems = client.listMemories(limit: 50)
-			async let ents = try? client.listEntities(limit: 200)
-			let loaded = try await mems
-			memories = loaded
-			memCount = loaded.count
-			entities = (await ents) ?? []
+			let loaded = try await client.listMemories(limit: 50)
+			memories = loaded.filter { !pendingDeletes.contains($0.id) }
+			memCount = memories.count
 			connected = true
-			SidecarLog.write("refresh: ok — \(loaded.count) memories, \(entities.count) entities (host=\(host))")
 			await syncSettingsFromServer()
 		} catch {
 			errorMessage = error.localizedDescription
@@ -218,139 +196,114 @@ final class AppState: ObservableObject {
 
 	// MARK: - Capture
 
-	// Build edge from a manual relate: subject --verb--> object. Predicate is
-	// normalized to rill's snake_case style (e.g. "reports to" -> "reports_to").
-	func addDraftEdge(subject: EntityLite, verb: String, object: EntityLite) {
-		let p = verb.trimmingCharacters(in: .whitespaces).lowercased()
-			.replacingOccurrences(of: " ", with: "_")
-		guard !p.isEmpty else { return }
-		draftEdges.append(EdgeDecl(subject: subject.name, subjectType: subject.type,
-		                           predicate: p, object: object.name, objectType: object.type))
-	}
-
 	func save() async {
-		let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !(text.isEmpty && draftEdges.isEmpty) else { return }
-		// rill requires edges to reference *declared* entities, so merge the edge
-		// endpoints into the entities[] declarations (deduped by name+type).
-		var declMap: [String: EntityDeclPayload] = [:]
-		for e in draftEntities { declMap["\(e.type):\(e.name)"] = EntityDeclPayload(name: e.name, type: e.type) }
-		for e in draftEdges {
-			declMap["\(e.subjectType):\(e.subject)"] = EntityDeclPayload(name: e.subject, type: e.subjectType)
-			declMap["\(e.objectType):\(e.object)"] = EntityDeclPayload(name: e.object, type: e.objectType)
-		}
-		// A relate-only capture (no prose) uses the first triple as the summary.
-		let body = text.isEmpty ? draftEdges.map { "\($0.subject) \($0.predicate.replacingOccurrences(of: "_", with: " ")) \($0.object)" }.joined(separator: "; ") : text
+		let text = draftText
+		guard !saving, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+		saving = true
+		captureError = nil
+		defer { saving = false }
 		do {
-			let res = try await client.remember(
-				summary: body.count > 600 ? String(body.prefix(597)) + "…" : body,
-				details: body, kind: draftKind,
-				project: defaultProject.isEmpty ? nil : defaultProject,
-				entities: Array(declMap.values), edges: draftEdges)
-			draftText = ""; draftEntities = []; draftEdges = []
+			let project = defaultProject.trimmingCharacters(in: .whitespacesAndNewlines)
+			let res = try await client.remember(text, project: project)
+			if draftText == text { draftText = "" }
 			await refresh()
 			freshID = res.memory_id
 			Task { try? await Task.sleep(nanoseconds: 600_000_000); if freshID == res.memory_id { freshID = nil } }
-		} catch {
-			errorMessage = error.localizedDescription
-		}
+		} catch { captureError = error.localizedDescription }
 	}
 
-	// MARK: - Pin / Forget / Undo
+	// Update both lists from the returned record, including the pin status
+	// omitted from recall hits. A search can reach outside the recent list.
+	private func apply(_ row: Memory) {
+		if let i = memories.firstIndex(where: { $0.id == row.id }) { memories[i] = row }
+		if let i = searchResults.firstIndex(where: { $0.id == row.id }) { searchResults[i] = row }
+	}
 
-	func togglePin(_ m: Memory) async {
-		let want = !m.pinned
-		if let i = memories.firstIndex(where: { $0.id == m.id }) { memories[i].pinned = want }
-		do { try await client.setPinned(m.id, want) }
-		catch {
-			errorMessage = error.localizedDescription
-			if let i = memories.firstIndex(where: { $0.id == m.id }) { memories[i].pinned = !want }
-		}
+	func togglePin(_ row: Memory) async {
+		do {
+			let current: Memory
+			if let known = memory(byID: row.id), known.pinned != nil { current = known }
+			else { current = try await client.memoryDetail(row.id) }
+			apply(try await client.setPinned(row.id, current.pinned != true))
+		} catch { errorMessage = error.localizedDescription }
 	}
 
 	func forget(_ m: Memory) {
-		guard let index = memories.firstIndex(where: { $0.id == m.id }) else { return }
-		memories.remove(at: index)
-		undo = UndoEntry(memory: m, index: index)
+		guard pendingDeletes.insert(m.id).inserted else { return }
 		undoTask?.cancel()
-		let id = m.id
+		if let prior = undo { Task { await commitForget(prior) } }
+		let entry = UndoEntry(memory: m, index: memories.firstIndex { $0.id == m.id },
+		                      searchIndex: searchResults.firstIndex { $0.id == m.id }, query: searchQuery)
+		memories.removeAll { $0.id == m.id }
+		searchResults.removeAll { $0.id == m.id }
+		undo = entry
 		undoTask = Task { [weak self] in
 			try? await Task.sleep(nanoseconds: 5_000_000_000)
 			guard !Task.isCancelled else { return }
-			await self?.commitForget(id)
+			await self?.commitForget(entry)
 		}
 	}
 
-	private func commitForget(_ id: String) async {
-		do { try await client.forget(id) }
-		catch { errorMessage = error.localizedDescription }
-		if undo?.memory.id == id { undo = nil }
+	private func commitForget(_ entry: UndoEntry) async {
+		if undo == entry { undo = nil }
+		do {
+			try await client.forget(entry.memory.id)
+			pendingDeletes.remove(entry.memory.id)
+		} catch {
+			restore(entry)
+			errorMessage = error.localizedDescription
+		}
+	}
+
+	private func restore(_ entry: UndoEntry) {
+		pendingDeletes.remove(entry.memory.id)
+		if let i = entry.index { memories.insert(entry.memory, at: min(i, memories.count)) }
+		if let i = entry.searchIndex, entry.query == searchQuery {
+			searchResults.insert(entry.memory, at: min(i, searchResults.count))
+		}
 	}
 
 	func restoreUndo() {
-		guard let u = undo else { return }
-		undoTask?.cancel(); undoTask = nil
-		let i = min(u.index, memories.count)
-		memories.insert(u.memory, at: i)
+		guard let entry = undo else { return }
+		undoTask?.cancel()
+		restore(entry)
 		undo = nil
 	}
 
-	// MARK: - Search
-
 	func runSearch() async {
-		let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !q.isEmpty else { searchResults = []; searchEntities = []; return }
-		searching = true
+		searchRevision += 1
+		let revision = searchRevision
+		let q = searchQuery
+		searchError = nil
+		searchResults = []
+		searchEntities = []
+		searching = !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+		guard searching else { return }
+		defer { if revision == searchRevision { searching = false } }
 		do {
-			let r = try await client.recall(q, kind: searchKind, k: 20)
-			searchResults = r.memories
+			let r = try await client.recall(q, kind: searchKind, strategy: strategy)
+			guard revision == searchRevision, q == searchQuery, !Task.isCancelled else { return }
+			searchResults = r.memories.filter { !pendingDeletes.contains($0.id) }
 			searchEntities = r.entities
-		} catch { errorMessage = error.localizedDescription; searchResults = []; searchEntities = [] }
-		searching = false
-	}
-
-	// MARK: - Expand / inline edit
-
-	func toggleExpand(_ m: Memory) {
-		if expandedID == m.id { expandedID = nil; editingID = nil; return }
-		expandedID = m.id; editingID = nil
-		if detailEntities[m.id] == nil {
-			Task { if let ents = try? await client.memoryDetail(m.id) { detailEntities[m.id] = ents } }
+		} catch {
+			if revision == searchRevision && !Task.isCancelled { searchError = error.localizedDescription }
 		}
 	}
 
-	func loadDetailIfNeeded(_ id: String) {
-		guard detailEntities[id] == nil else { return }
-		Task { if let ents = try? await client.memoryDetail(id) { detailEntities[id] = ents } }
+	func loadDetail(_ id: String) async throws -> Memory {
+		let row = try await client.memoryDetail(id)
+		apply(row)
+		return row
 	}
 
-	// Live lookup by id across home + search lists (detail window stays in sync).
 	func memory(byID id: String) -> Memory? {
 		memories.first { $0.id == id } ?? searchResults.first { $0.id == id }
 	}
 
-	func beginEdit(_ m: Memory) { expandedID = m.id; editingID = m.id }
-	func cancelEdit() { editingID = nil }
-
-	func saveEdit(_ id: String, summary: String, details: String) async {
-		let s = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !s.isEmpty else { return }
-		do {
-			try await client.editMemory(id, summary: s, details: details)
-			func patch(_ arr: inout [Memory]) {
-				if let i = arr.firstIndex(where: { $0.id == id }) { arr[i].summary = s; arr[i].details = details }
-			}
-			patch(&memories); patch(&searchResults)
-			editingID = nil
-		} catch { errorMessage = error.localizedDescription }
-	}
-
-	// MARK: - Entity autocomplete
-
-	func entityMatches(_ query: String, limit: Int = 6) -> [EntityLite] {
-		let q = query.lowercased()
-		guard !q.isEmpty else { return Array(entities.prefix(limit)) }
-		return entities.filter { $0.name.lowercased().contains(q) }.prefix(limit).map { $0 }
+	func saveEdit(_ id: String, text: String) async throws -> Memory {
+		let row = try await client.editMemory(id, memory: text)
+		apply(row)
+		return row
 	}
 }
 

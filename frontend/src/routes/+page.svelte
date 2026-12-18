@@ -168,7 +168,7 @@
             <li class="recent-row">
               <span class="r-id mono">#{shortId(m.id)}</span>
               <KindBadge kind={m.kind} small />
-              <span class="r-text">{m.summary}</span>
+              <span class="r-text">{m.memory ?? m.summary}</span>
               <ProjectChip name={m.project} />
               <span class="r-ago mono">{ago(m.created_at)}</span>
             </li>

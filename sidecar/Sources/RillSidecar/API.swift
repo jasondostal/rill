@@ -6,57 +6,31 @@ import Foundation
 
 // MARK: - Wire models
 
-/// One memory, tolerant enough to decode both /api/memories rows (MemoryRow)
-/// and /api/recall hits (MemoryHit), which omit pinned/is_active.
-struct Memory: Identifiable, Codable, Equatable {
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Notes carry their complete wording in memory. Existing structured records
+/// have a summary and optional details. The API only revises text on notes.
+struct Memory: Identifiable, Decodable, Equatable {
 	let id: String
-	var summary: String
-	var details: String?
-	var kind: String
-	var tags: [String]?
-	var author: String
-	var project: String?
-	var valence: String?
-	var pinned: Bool
-	var isActive: Bool
-	var createdAt: String?
+	let memory: String?
+	let summary: String?
+	let details: String?
+	let kind: String
+	let author: String?
+	let project: String?
+	let pinned: Bool?
+	let createdAt: String?
+	let mentionedEntities: [EntityLite]?
+
+	var text: String { memory ?? summary ?? "" }
+	var canEdit: Bool { memory != nil && kind == "note" }
 
 	enum CodingKeys: String, CodingKey {
-		case id, summary, details, kind, tags, author, project, valence, pinned
-		case isActive = "is_active"
+		case id, memory, summary, details, kind, author, project, pinned
 		case createdAt = "created_at"
-	}
-
-	init(from decoder: Decoder) throws {
-		let c = try decoder.container(keyedBy: CodingKeys.self)
-		id = try c.decode(String.self, forKey: .id)
-		summary = try c.decode(String.self, forKey: .summary)
-		details = try c.decodeIfPresent(String.self, forKey: .details)
-		kind = try c.decode(String.self, forKey: .kind)
-		tags = try c.decodeIfPresent([String].self, forKey: .tags)
-		author = (try? c.decode(String.self, forKey: .author)) ?? ""
-		project = try c.decodeIfPresent(String.self, forKey: .project)
-		valence = try c.decodeIfPresent(String.self, forKey: .valence)
-		pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) ?? false
-		isActive = (try? c.decodeIfPresent(Bool.self, forKey: .isActive)) ?? true
-		createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
-	}
-
-	// Local construction (drafts / optimistic) — not used for decoding.
-	init(id: String, summary: String, kind: String, author: String,
-	     project: String? = nil, pinned: Bool = false, createdAt: String? = nil,
-	     details: String? = nil, tags: [String]? = nil) {
-		self.id = id; self.summary = summary; self.kind = kind; self.author = author
-		self.project = project; self.pinned = pinned; self.createdAt = createdAt
-		self.details = details; self.tags = tags; self.isActive = true; self.valence = nil
-	}
-
-	func encode(to encoder: Encoder) throws {
-		var c = encoder.container(keyedBy: CodingKeys.self)
-		try c.encode(id, forKey: .id); try c.encode(summary, forKey: .summary)
-		try c.encode(kind, forKey: .kind); try c.encode(author, forKey: .author)
-		try c.encodeIfPresent(project, forKey: .project); try c.encode(pinned, forKey: .pinned)
-		try c.encodeIfPresent(createdAt, forKey: .createdAt)
+		case mentionedEntities = "mentioned_entities"
 	}
 }
 
@@ -68,29 +42,11 @@ struct EntityLite: Identifiable, Codable, Equatable, Hashable {
 	enum CodingKeys: String, CodingKey { case id, name, type, mentionCount = "mention_count" }
 }
 
-struct EdgeDecl: Codable {
-	var subject: String
-	var subjectType: String
-	var predicate: String
-	var object: String
-	var objectType: String
-	var valence: String?
-	enum CodingKeys: String, CodingKey {
-		case subject, predicate, object, valence
-		case subjectType = "subject_type"
-		case objectType = "object_type"
-	}
+private struct MemoriesResponse: Decodable {
+	let memories: [Memory]?
+	let entities: [EntityLite]?
 }
-
-struct EntityDeclPayload: Codable {
-	var name: String
-	var type: String
-}
-
-private struct MemoriesResponse: Codable { let memories: [Memory] }
-private struct RecallResponse: Codable { let memories: [Memory]; let entities: [EntityLite]? }
-private struct EntitiesResponse: Codable { let entities: [EntityLite] }
-struct RememberResult: Codable { let memory_id: String }
+struct RememberResult: Decodable { let memory_id: String }
 
 // MARK: - Client
 
@@ -113,13 +69,17 @@ struct RillClient {
 
 	private var base: URL? { URL(string: host.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)) }
 
-	private func request(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
+	private func request(_ method: String, _ path: String, body: Data? = nil, project: String? = nil) async throws -> Data {
 		guard !host.isEmpty, !token.isEmpty, let root = base,
 		      let url = URL(string: path, relativeTo: root) else { throw RillError.noConfig }
 		var req = URLRequest(url: url)
 		req.httpMethod = method
 		req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 		req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+		req.setValue("rill-sidecar", forHTTPHeaderField: "X-Agent-Harness")
+		if let project, !project.isEmpty {
+			req.setValue(project, forHTTPHeaderField: "X-Rill-Project")
+		}
 		req.httpBody = body
 		req.timeoutInterval = 12
 		do {
@@ -145,73 +105,44 @@ struct RillClient {
 	// --- Memories ---
 	func listMemories(limit: Int = 50) async throws -> [Memory] {
 		let data = try await request("GET", "/api/memories?limit=\(limit)")
-		return try JSONDecoder().decode(MemoriesResponse.self, from: data).memories
+		return try JSONDecoder().decode(MemoriesResponse.self, from: data).memories ?? []
 	}
 
-	func recall(_ query: String, kind: String? = nil, k: Int = 20) async throws -> (memories: [Memory], entities: [EntityLite]) {
-		var body: [String: Any] = ["query": query, "k": k]
+	func recall(_ query: String, kind: String? = nil, strategy: String = "auto", k: Int = 20) async throws -> (memories: [Memory], entities: [EntityLite]) {
+		var body: [String: Any] = ["query": query, "strategy": strategy, "k": k]
 		if let kind { body["kind"] = kind }
 		let data = try await request("POST", "/api/recall",
 			body: try JSONSerialization.data(withJSONObject: body))
-		let r = try JSONDecoder().decode(RecallResponse.self, from: data)
-		return (r.memories, r.entities ?? [])
+		let r = try JSONDecoder().decode(MemoriesResponse.self, from: data)
+		return (r.memories ?? [], r.entities ?? [])
 	}
 
-	/// Entities mentioned by one memory (for the expanded row). Other fields we
-	/// already have from the list row.
-	func memoryDetail(_ id: String) async throws -> [EntityLite] {
+	func memoryDetail(_ id: String) async throws -> Memory {
 		let data = try await request("GET", "/api/memory/\(idTail(id))")
-		struct R: Codable { let mentioned_entities: [EntityLite]? }
-		return (try JSONDecoder().decode(R.self, from: data)).mentioned_entities ?? []
+		return try JSONDecoder().decode(Memory.self, from: data)
 	}
 
-	func editMemory(_ id: String, summary: String?, details: String?) async throws {
-		var patch: [String: Any] = [:]
-		if let summary { patch["summary"] = summary }
-		if let details { patch["details"] = details }
-		guard !patch.isEmpty else { return }
-		_ = try await request("PATCH", "/api/memory/\(idTail(id))",
-			body: try JSONSerialization.data(withJSONObject: patch))
-	}
-
-	@discardableResult
-	func remember(summary: String, details: String?, kind: String, project: String?,
-	              entities: [EntityDeclPayload], edges: [EdgeDecl]) async throws -> RememberResult {
-		var body: [String: Any] = ["summary": summary, "kind": kind]
-		body["details"] = (details?.isEmpty == false ? details! : summary)
-		if let project, !project.isEmpty { body["project"] = project }
-		if !entities.isEmpty { body["entities"] = entities.map { ["name": $0.name, "type": $0.type] } }
-		if !edges.isEmpty {
-			body["edges"] = edges.map { e -> [String: Any] in
-				var d: [String: Any] = ["subject": e.subject, "subject_type": e.subjectType,
-				                        "predicate": e.predicate, "object": e.object, "object_type": e.objectType]
-				if let v = e.valence { d["valence"] = v }
-				return d
-			}
-		}
+	func remember(_ text: String, project: String? = nil) async throws -> RememberResult {
 		let data = try await request("POST", "/api/remember",
-			body: try JSONSerialization.data(withJSONObject: body))
+			body: try JSONEncoder().encode(["memory": text]), project: project)
 		return try JSONDecoder().decode(RememberResult.self, from: data)
 	}
 
-	func setPinned(_ id: String, _ pinned: Bool) async throws {
-		let body = try JSONSerialization.data(withJSONObject: ["pinned": pinned])
-		_ = try await request("PATCH", "/api/memory/\(idTail(id))", body: body)
+	func editMemory(_ id: String, memory: String) async throws -> Memory {
+		try await patch(id, body: ["memory": memory])
+	}
+
+	func setPinned(_ id: String, _ pinned: Bool) async throws -> Memory {
+		try await patch(id, body: ["pinned": pinned])
+	}
+
+	private func patch<T: Encodable>(_ id: String, body: T) async throws -> Memory {
+		let data = try await request("PATCH", "/api/memory/\(idTail(id))", body: try JSONEncoder().encode(body))
+		return try JSONDecoder().decode(Memory.self, from: data)
 	}
 
 	func forget(_ id: String) async throws {
 		_ = try await request("DELETE", "/api/memory/\(idTail(id))")
-	}
-
-	// --- Entities ---
-	func listEntities(limit: Int = 200) async throws -> [EntityLite] {
-		let data = try await request("GET", "/api/entities?sort=mentions&limit=\(limit)")
-		return try JSONDecoder().decode(EntitiesResponse.self, from: data).entities
-	}
-
-	// --- Edges ---
-	func addEdge(_ edge: EdgeDecl) async throws {
-		_ = try await request("POST", "/api/edge", body: try JSONEncoder().encode(edge))
 	}
 
 	// --- Settings (admin scope) ---
@@ -221,7 +152,7 @@ struct RillClient {
 		struct Resp: Codable { let settings: [S] }
 		let r = try JSONDecoder().decode(Resp.self, from: data)
 		var out: [String: String] = [:]
-		for s in r.settings { if let v = s.value, !v.isEmpty { out[s.key] = v } }
+		for s in r.settings { if let v = s.value { out[s.key] = v } }
 		return out
 	}
 

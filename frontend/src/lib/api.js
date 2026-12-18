@@ -11,13 +11,13 @@ async function get(path) {
     } finally { clearTimeout(timeout); }
 }
 
-async function post(path, body) {
+async function post(path, body, headers = {}) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
         const resp = await fetch(path, {
             method: 'POST', credentials: 'same-origin', signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...headers },
             body: JSON.stringify(body),
         });
         if (!resp.ok) throw new Error(`Server error (${resp.status})`);
@@ -78,7 +78,10 @@ export const api = {
     // ============================================================
     // Memory: write
     // ============================================================
-    remember: (payload) => post('/api/remember', payload),
+    remember: (memory, project = '') => post('/api/remember', { memory }, {
+        'X-Agent-Harness': 'rill-web',
+        ...(project ? { 'X-Rill-Project': project } : {}),
+    }),
 
     // ============================================================
     // Dashboard stats (aggregates)
@@ -100,16 +103,10 @@ export const api = {
             return resp.ok;
         } catch { return false; }
     },
-    orient: (args = {}) => {
-        const p = new URLSearchParams();
-        if (args.project) p.set('project', args.project);
-        if (args.force) p.set('force', '1');
-        return get(`/api/orient?${p}`);
-    },
-    orientRegen: (project = '') => {
-        const p = new URLSearchParams();
-        if (project) p.set('project', project);
-        return post(`/api/orient/regen?${p}`, {});
+    orient: ({ project, task } = {}) => {
+        if (task) return post('/api/orient', { project, task });
+        const query = project ? '?' + new URLSearchParams({ project }) : '';
+        return get('/api/orient' + query);
     },
 
     // ============================================================

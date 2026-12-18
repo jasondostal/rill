@@ -24,6 +24,8 @@
   let newText = $state('');
   let newDue = $state('');
   let adding = $state(false);
+  // Opening is separate from capture. Retry only the state change if it fails.
+  let capturedID = $state('');
 
   async function load() {
     loading = true;
@@ -69,7 +71,7 @@
     try {
       const updated = await api.editMemory(m.id, body);
       if (updated.open) {
-        loops = loops.map((x) => (x.id === m.id ? { ...x, ...updated } : x));
+        loops = loops.map((x) => (x.id === m.id ? updated : x));
       } else {
         loops = loops.filter((x) => x.id !== m.id);
       }
@@ -85,7 +87,7 @@
   async function reopen(m) {
     try {
       const updated = await api.editMemory(m.id, { open: true, outcome: '' });
-      loops = [...loops, { ...m, ...updated }];
+      loops = [...loops, updated];
     } catch (e) {
       toast.error('Could not reopen', { description: e?.message || '' });
     }
@@ -112,12 +114,14 @@
     if (!text || adding) return;
     adding = true;
     try {
-      await api.remember({ summary: text, kind: 'idea', open: true, due: newDue || undefined });
+      if (!capturedID) capturedID = (await api.remember(newText)).memory_id;
+      await api.editMemory(capturedID, { open: true, due: newDue || undefined });
+      capturedID = '';
       newText = '';
       newDue = '';
       await load();
     } catch (e) {
-      toast.error('Could not add', { description: e?.message || '' });
+      toast.error(capturedID ? 'Note saved. Retry to open the loop.' : 'Could not add', { description: e?.message || '' });
     }
     adding = false;
   }
@@ -135,15 +139,18 @@
 <p class="lede">Things not to forget. Close one when it's done, snooze it to a date, or leave it. Agents see what's due, then the newest few, when they start a session.</p>
 
 <form class="add" onsubmit={(e) => { e.preventDefault(); add(); }}>
-  <input class="add-text" bind:value={newText} placeholder="Don't let me forget…" aria-label="New loop" />
-  <input class="add-due mono" type="date" bind:value={newDue} aria-label="Due date (optional)" title="Due date (optional)" />
-  <button class="btn primary" type="submit" disabled={adding || !newText.trim()}><Plus size={14} /> Add</button>
+  <input class="add-text" disabled={adding || !!capturedID} bind:value={newText} placeholder="Don't let me forget…" aria-label="New loop" />
+  <input class="add-due mono" type="date" bind:value={newDue} disabled={adding} aria-label="Due date (optional)" title="Due date (optional)" />
+  <button class="btn primary" type="submit" disabled={adding || !newText.trim()}><Plus size={14} /> {capturedID ? 'Retry' : 'Add'}</button>
+  {#if capturedID && !adding}
+    <button class="btn" type="button" onclick={() => { capturedID = ''; newText = ''; newDue = ''; }}>Keep as note</button>
+  {/if}
 </form>
 
 {#snippet row(m, mode)}
   <div class="loop" class:is-due={mode === 'due'}>
     <div class="l-main">
-      <a class="l-text" href={detailHref(m)}>{m.summary}</a>
+      <a class="l-text" href={detailHref(m)}>{m.memory ?? m.summary}</a>
       <div class="l-meta mono">
         {#if mode === 'due'}<span class="tag due">due {day(m.due_at)}</span>{/if}
         {#if mode === 'snoozed'}<span class="tag">until {day(m.due_at)}</span>{/if}
@@ -183,7 +190,7 @@
 {:else if error}
   <div class="state error"><h2>Failed to load</h2><p class="mono">{error}</p><button class="btn" onclick={load}>Try again</button></div>
 {:else if loops.length === 0}
-  <div class="state"><h2>Nothing open</h2><p>Add something above, or ask an agent to remember it with a due date.</p></div>
+  <div class="state"><h2>Nothing open</h2><p>Add something above, or ask an agent to open a follow-up on a note.</p></div>
 {:else}
   {#if due.length}
     <h2 class="sec mono">Due <span>{due.length}</span></h2>

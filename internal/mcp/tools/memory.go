@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,16 @@ type RememberTool struct {
 func NewRememberTool(s *memory.Store) *RememberTool { return &RememberTool{store: s} }
 
 func (t *RememberTool) Definition() mcp.ToolDefinition {
+	if t.store.Freeform() {
+		return mcp.ToolDefinition{
+			Name: "remember", Description: "Record a memory in your own words.",
+			RequiredScopes: []string{"write"},
+			InputSchema: map[string]any{
+				"type": "object", "properties": map[string]any{"memory": map[string]any{"type": "string"}},
+				"required": []string{"memory"}, "additionalProperties": false,
+			},
+		}
+	}
 	return mcp.ToolDefinition{
 		Name: "remember",
 		Description: "Save one durable claim to rill. The only required fields are summary, kind and author; a call with just those is a complete write. " +
@@ -87,6 +98,13 @@ func (t *RememberTool) Definition() mcp.ToolDefinition {
 }
 
 func (t *RememberTool) Call(ctx context.Context, params json.RawMessage) (any, error) {
+	if t.store.Freeform() {
+		text, err := memory.DecodeCapture(params)
+		if err != nil {
+			return nil, asUserFacing(err)
+		}
+		return t.store.Capture(ctx, text)
+	}
 	p, err := decodeToolArgs[memory.RememberPayload](params)
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid remember params: %s", mcp.ErrUserFacing, err)
@@ -214,17 +232,28 @@ type RecallTool struct {
 func NewRecallTool(s *memory.Store) *RecallTool { return &RecallTool{store: s} }
 
 func (t *RecallTool) Definition() mcp.ToolDefinition {
+	description := "Find relevant evidence by wording, meaning when available, and linked entities. Supply the actual topic or question."
+	if t.store.Freeform() {
+		description = "Ask a specific question to find source notes and reviewed interpretations. For current decisions check both sides of a finding, including exceptions and newer_evidence. A later mention or a proposed change alone cannot settle a preference. Kind, author and date filters search original records only."
+	}
 	return mcp.ToolDefinition{
 		Name:           "recall",
-		Description:    "Hybrid recall over rill: vector search on memory summaries + FTS fallback on details. Returns matching memories and the entities they mention. Filterable by kind / project / author.",
+		Description:    description,
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query":   map[string]any{"type": "string"},
+				"query": map[string]any{"type": "string"},
+				"strategy": map[string]any{
+					"type": "string", "enum": []string{"auto", "text", "literal"},
+					"description": "Use auto for a question (default), text for keyword matches, or literal for a known substring such as a version or identifier. Literal ignores case and lists newest filings first. Text and literal search stored wording only.",
+				},
 				"kind":    map[string]any{"type": "string"},
 				"project": map[string]any{"type": "string"},
 				"author":  map[string]any{"type": "string"},
+				"since":   map[string]any{"type": "string", "description": "Include records written on or after this date or timestamp (UTC date or RFC3339)."},
+				"before":  map[string]any{"type": "string", "description": "Only records written before this date or timestamp. Returns current wording."},
+				"explain": map[string]any{"type": "boolean", "description": "Show candidate counts, unavailable search methods and the ranking signals behind each hit."},
 				"k":       map[string]any{"type": "integer", "description": "Top-K (default 5)"},
 			},
 			"required": []string{"query"},
@@ -251,6 +280,16 @@ type OrientTool struct {
 func NewOrientTool(s *memory.Store) *OrientTool { return &OrientTool{store: s} }
 
 func (t *OrientTool) Definition() mcp.ToolDefinition {
+	if t.store.Freeform() {
+		return mcp.ToolDefinition{
+			Name: "orient", Description: "Catch up on context and open work. Optionally describe the task for local evidence across projects, or pass a project to restrict the search.",
+			RequiredScopes: []string{"read"},
+			InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+				"project": map[string]any{"type": "string"},
+				"task":    map[string]any{"type": "string", "maxLength": 2000},
+			}},
+		}
+	}
 	return mcp.ToolDefinition{
 		Name:           "orient",
 		Description:    "Session-boot orientation, kept small on purpose (a few thousand tokens, held to a size budget). Global (no project): a per-caller 'Since last orient' delta, rule headlines, the owner's identity, pinned entities, recently active projects with the names of the rest, the newest recent memories and open loops, and entity/document counts. It shows the top of each list and names the tool that returns the rest (recall, get_entity, list_memories, doc_list). With project=X: Focus mode — rules + identity + delta + X's full card with 1-hop edges + X-scoped docs, open loops, and recent memories. Set force_regen=true to rebuild even if cache is fresh.",
@@ -270,12 +309,19 @@ func (t *OrientTool) Call(ctx context.Context, params json.RawMessage) (any, err
 	if len(params) > 0 {
 		var args struct {
 			Project    string   `json:"project"`
+			Task       string   `json:"task"`
 			ForceRegen flexBool `json:"force_regen"`
 		}
-		if err := json.Unmarshal(params, &args); err != nil {
+		if t.store.Freeform() {
+			dec := json.NewDecoder(bytes.NewReader(params))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&args); err != nil {
+				return nil, fmt.Errorf("%w: invalid orient params: %v", mcp.ErrUserFacing, err)
+			}
+		} else if err := json.Unmarshal(params, &args); err != nil {
 			return nil, err
 		}
-		q = memory.OrientQuery{Project: args.Project, ForceRegen: bool(args.ForceRegen)}
+		q = memory.OrientQuery{Task: args.Task, Project: args.Project, ForceRegen: bool(args.ForceRegen)}
 	}
 	return t.store.Orient(ctx, q)
 }
@@ -291,7 +337,7 @@ func NewAddEdgeTool(s *memory.Store) *AddEdgeTool { return &AddEdgeTool{store: s
 func (t *AddEdgeTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "add_edge",
-		Description:    "Add a single relationship edge between two existing entities (no memory written). Both endpoints must already exist — declare them via remember() first if needed. Recomputes both entities' derived cards.",
+		Description:    "Add a single relationship edge between two existing entities (no memory written). Both endpoints must already exist. Recomputes both entities' derived cards.",
 		RequiredScopes: []string{"write"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -501,7 +547,7 @@ func NewFindEntityTool(s *memory.Store) *FindEntityTool { return &FindEntityTool
 func (t *FindEntityTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "find_entity",
-		Description:    "Look up entities by name. Returns the closest few matches (id, name, type, aliases, one-line summary) across all types. Use it before remember() when you are not sure whether something is already in the graph or what it is called there.",
+		Description:    "Look up entities by name. Returns the closest few matches (id, name, type, aliases, one-line summary) across all types.",
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -538,7 +584,7 @@ func NewGetEntityTool(s *memory.Store) *GetEntityTool { return &GetEntityTool{st
 func (t *GetEntityTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "get_entity",
-		Description:    "Fetch one entity's full state: header fields, hand_notes (human-curated), derived_card, mentions, and edges. Use this to see what the graph already knows about an entity before writing a remember() about it.",
+		Description:    "Fetch one entity's full state: header fields, hand_notes (human-curated), derived_card, mentions, and edges.",
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -573,12 +619,12 @@ func NewListMemoriesTool(s *memory.Store) *ListMemoriesTool { return &ListMemori
 func (t *ListMemoriesTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "list_memories",
-		Description:    "Time-ordered browse of memories (newest first). Filter by kind, project, or author. Returns the memory list — for full details + mentioned entities, follow up with get_memory. Use this to scan recent activity or to verify what was written; use recall for semantic search.",
+		Description:    "Browse recorded memories, newest first. Use get_memory to inspect a source.",
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"kind":    map[string]any{"type": "string", "description": "Filter by kind. One of: decision|preference|insight|procedure|fact|identity|rule|idea"},
+				"kind":    map[string]any{"type": "string", "description": "Filter by kind, including note for free-form memories."},
 				"project": map[string]any{"type": "string"},
 				"author":  map[string]any{"type": "string", "description": "Filter by author (e.g. operator handle for humans, 'claude' for autonomous)"},
 				"limit":   map[string]any{"type": "integer", "description": "Max memories (default 50)"},
@@ -629,7 +675,7 @@ func NewGetMemoryTool(s *memory.Store) *GetMemoryTool { return &GetMemoryTool{st
 func (t *GetMemoryTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:           "get_memory",
-		Description:    "Fetch one memory's full payload (summary, details, kind, tags, valence, author, project, created_at) plus the entities it mentioned. The memory_id is the full record id, e.g. memory:`20260522T203609.445974376Z`.",
+		Description:    "Get one active memory by ID, including its original wording and source when available.",
 		RequiredScopes: []string{"read"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -660,6 +706,25 @@ type EditMemoryTool struct{ store *memory.Store }
 func NewEditMemoryTool(s *memory.Store) *EditMemoryTool { return &EditMemoryTool{store: s} }
 
 func (t *EditMemoryTool) Definition() mcp.ToolDefinition {
+	if t.store.Freeform() {
+		return mcp.ToolDefinition{
+			Name: "edit_memory", Description: "Correct a memory or update its project, pin, or follow-up. Original wording stays in history.",
+			RequiredScopes: []string{"write"},
+			InputSchema: map[string]any{
+				"type": "object", "additionalProperties": false,
+				"properties": map[string]any{
+					"memory_id": map[string]any{"type": "string"},
+					"memory":    map[string]any{"type": "string", "description": "Full replacement text."},
+					"project":   map[string]any{"type": "string", "description": "Project label. Empty clears it."},
+					"pinned":    map[string]any{"type": "boolean"},
+					"open":      map[string]any{"type": "boolean", "description": "Open or close a follow-up."},
+					"due":       map[string]any{"type": "string", "description": "A date (YYYY-MM-DD) opens a follow-up and hides it until then. Empty clears the date."},
+					"outcome":   map[string]any{"type": "string", "description": "Record how a follow-up ended and close it."},
+				},
+				"required": []string{"memory_id"},
+			},
+		}
+	}
 	return mcp.ToolDefinition{
 		Name:           "edit_memory",
 		Description:    "Change an existing memory: summary, details, tags, valence, project, pinned, or its open-loop state. To close a loop pass outcome='what happened' (one line); to snooze one pass due='YYYY-MM-DD'. Re-embeds the summary if it changed. Cannot change id, kind, author or created_at. When you read a memory and can see it has gone stale (a to-do that is done, a 'not yet' that since happened), fix or close it then.",
@@ -668,7 +733,7 @@ func (t *EditMemoryTool) Definition() mcp.ToolDefinition {
 			"type": "object",
 			"properties": map[string]any{
 				"memory_id": map[string]any{"type": "string", "description": "Full record id"},
-				"summary":   map[string]any{"type": "string", "description": "New summary — ONE atomic claim (~3-4 sentences / ~600 chars; overflow auto-spills into details). Re-embeds."},
+				"summary":   map[string]any{"type": "string", "description": "New summary for a structured memory."},
 				"details":   map[string]any{"type": "string", "description": "New details. Empty string clears."},
 				"tags":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Replaces existing tags."},
 				"valence":   map[string]any{"type": "string", "description": "positive|negative|neutral; empty clears."},
@@ -685,6 +750,18 @@ func (t *EditMemoryTool) Definition() mcp.ToolDefinition {
 }
 
 func (t *EditMemoryTool) Call(ctx context.Context, params json.RawMessage) (any, error) {
+	if t.store.Freeform() {
+		var args struct {
+			MemoryID string `json:"memory_id"`
+			memory.NoteEdit
+		}
+		dec := json.NewDecoder(bytes.NewReader(params))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&args); err != nil {
+			return nil, fmt.Errorf("%w: invalid edit: %s", mcp.ErrUserFacing, err)
+		}
+		return t.store.EditMemory(ctx, args.MemoryID, args.Patch())
+	}
 	var args struct {
 		MemoryID string    `json:"memory_id"`
 		Summary  *string   `json:"summary,omitempty"`
@@ -728,7 +805,7 @@ func NewForgetTool(s *memory.Store) *ForgetTool { return &ForgetTool{store: s} }
 func (t *ForgetTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:        "forget",
-		Description: "Soft-delete a memory (sets is_active = false). Provenance and any edges it sourced stay intact; recall and orient filter it out.",
+		Description: "Hide a memory from reads, search and orientation. Its history is retained.",
 		// Reversible graph-curation op (soft delete) — write scope, like remember/edit.
 		RequiredScopes: []string{"write"},
 		InputSchema: map[string]any{
@@ -813,16 +890,19 @@ func RegisterMemoryTools(registry *mcp.Registry, store *memory.Store) {
 	registry.Register(NewRememberTool(store))
 	registry.Register(NewRecallTool(store))
 	registry.Register(NewOrientTool(store))
+	registry.Register(NewListMemoriesTool(store))
+	registry.Register(NewEditMemoryTool(store))
+	registry.Register(NewGetMemoryTool(store))
+	registry.Register(NewForgetTool(store))
+	if store.Freeform() {
+		return
+	}
 	registry.Register(NewAddEdgeTool(store))
 	registry.Register(NewCloseEdgeTool(store))
 	registry.Register(NewListEntitiesTool(store))
 	registry.Register(NewGetEntityTool(store))
 	registry.Register(NewFindEntityTool(store))
-	registry.Register(NewListMemoriesTool(store))
-	registry.Register(NewEditMemoryTool(store))
-	registry.Register(NewGetMemoryTool(store))
 	registry.Register(NewPromoteTool(store))
 	registry.Register(NewDemoteTool(store))
-	registry.Register(NewForgetTool(store))
 	registry.Register(NewMergeEntityTool(store))
 }

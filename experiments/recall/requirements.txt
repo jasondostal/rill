@@ -1,0 +1,6 @@
+# Runtime only. Offline model conversion is separate.
+mcp==1.26.0
+-r requirements-worker.txt
+# This combination loads FastMCP's lifespan settings without forward-reference warnings.
+pydantic-settings==2.13.1
+pydantic==2.12.5

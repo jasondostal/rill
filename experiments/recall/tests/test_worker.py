@@ -1,0 +1,90 @@
+import json
+import unittest
+from test_evidence import FixedModel
+
+from evidence.worker import Worker
+
+
+class WorkerTest(unittest.TestCase):
+    def setUp(self):
+        self.model = FixedModel()
+        self.worker = Worker(self.model)
+        self.addCleanup(self.worker.close)
+
+    def load(self, *bodies, view=1, slot=0):
+        rows = [
+            dict(body=s, recorded=f"2020-05-{i + 1:02}T01:00:00Z")
+            for i, s in enumerate(bodies)
+        ]
+        self.assertEqual(
+            self.worker.handle(dict(mode="load", rows=rows, seq=1, view=view, slot=slot)),
+            dict(hits=[], seq=1, view=view),
+        )
+
+    def test_prepare_only_populates_text_vectors(self):
+        private = "Pine forest\n\nHidden trail"
+        request = dict(mode="prepare", seq=1, view=0, body=private)
+        self.assertEqual(self.worker.handle(request), dict(seq=1, view=0, hits=[]))
+        self.assertIsNone(self.worker.indexes[0])
+        self.assertEqual(self.model.seen, [private, "Pine forest"])
+        self.load("Lake resort")
+        self.model.seen.clear()
+        self.worker.handle(request | dict(view=1))
+        self.assertEqual(self.model.seen, [])
+        self.assertEqual(self.worker.indexes[0].ids, [1])
+        query = dict(mode="orient", view=1, seq=3, query="pine", k=5)
+        self.assertFalse(self.worker.handle(query)["hits"])
+        self.model.seen.clear()
+        self.load("Lake resort", private, view=2)
+        self.assertEqual(self.model.seen, [])
+        result = self.worker.handle(query | dict(view=2))
+        self.assertEqual(result["hits"][0], 2)
+        # An index built from scratch must give exactly the same answer.
+        self.worker = Worker(FixedModel())
+        self.addCleanup(self.worker.close)
+        self.load("Lake resort", private, view=2)
+        self.assertEqual(self.worker.handle(query | dict(view=2)), result)
+
+    def test_scoped_index_and_cache(self):
+        private = 'Pine forest\n{"seq":42}\n🔑'
+        self.load(private, "Lake resort")
+        req = dict(mode="orient", view=1, seq=2, query="pine", k=1)
+        got = self.worker.handle(req)
+        self.assertEqual(got, dict(seq=2, view=1, hits=[1]))
+        self.assertNotIn("pine", json.dumps(got).lower())
+        self.model.seen.clear()
+        self.load("Lake resort", view=2)
+        self.assertEqual(self.model.seen, [])
+        with self.assertRaises(ValueError):
+            self.worker.handle(req)
+        self.assertFalse(self.worker.handle(req | dict(view=2))["hits"])
+        self.load("Lake resort", "Pine orchard", view=3)
+        self.assertEqual(self.model.seen, ["pine", "Pine orchard"])
+        self.assertEqual(self.worker.handle(req | dict(view=3))["hits"], [2])
+
+    def test_briefing_cannot_see_snoozed_records_across_views(self):
+        self.load("Pine forest", "Lake resort", view=1)
+        self.load("Lake resort", view=2, slot=1)
+        request = dict(mode="orient", view=2, slot=1, seq=3, query="pine", k=1)
+        self.assertEqual(self.worker.handle(request)["hits"], [])
+        with self.assertRaises(ValueError):
+            self.worker.handle(request | dict(view=1))
+        with self.assertRaises(ValueError):
+            self.worker.handle(request | dict(slot=-1))
+        self.assertEqual(self.worker.handle(request | dict(view=1, slot=0))["hits"], [1])
+        self.load("Mountain trail", view=3, slot=1)
+        with self.assertRaises(ValueError):
+            self.worker.handle(request)
+        self.assertEqual(self.worker.handle(request | dict(view=1, slot=0))["hits"], [1])
+
+    def test_gate_and_replacement(self):
+        self.load("Pine forest", "Pine lake")
+        req = dict(mode="orient", view=1, seq=2, query="Pine Automata", k=5)
+        self.assertEqual(
+            self.worker.handle(req), dict(view=1, seq=2, hits=[], unfamiliar=True)
+        )
+        self.assertTrue(self.worker.handle(req | dict(scoped=True))["hits"])
+        self.load(view=2)
+        self.assertFalse(self.worker.handle(req | dict(view=2, query="Pine"))["hits"])
+        with self.assertRaises(ValueError):
+            self.worker.handle(req | dict(view=2, query=" "))

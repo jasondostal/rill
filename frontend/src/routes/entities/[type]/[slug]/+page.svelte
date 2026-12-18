@@ -270,7 +270,7 @@
     } catch (e) {
       const msg = e.message || 'Add edge failed';
       if (msg.includes('does not exist')) {
-        toast.error(`Object entity doesn't exist yet — declare it via a remember() first.`);
+        toast.error(`Choose an existing entity.`);
       } else {
         toast.error(msg);
       }
@@ -447,7 +447,7 @@
         <h2>Derived card <span class="muted-small">(auto, view-only)</span></h2>
       </div>
       <p class="card-help">
-        Rendered by the system from this entity's active edges and matching memories. Updated automatically on every <code>remember()</code>, <code>add_edge</code>, or <code>close_edge</code>. Edit the graph (below + on memories) to change what shows here — not the text directly.
+        Rendered by the system from this entity's active edges and matching memories. Changing an edge updates the card.
       </p>
       {#if detail.derived_card}
         <pre class="derived-view">{detail.derived_card}</pre>
@@ -549,7 +549,7 @@
             {addingEdge ? 'Adding…' : 'Add edge'}
           </button>
           <p class="muted-small">
-            Object entity must already exist. If it doesn't, declare it first via a <code>remember()</code> with the object in <code>entities[]</code>.
+            Choose an entity that already exists.
           </p>
         </div>
       {/if}

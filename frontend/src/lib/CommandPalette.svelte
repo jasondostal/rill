@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { prefs } from '$lib/prefs.js';
   import { api } from '$lib/api.js';
   import { navItems, icons } from '$lib/navItems.js';
   import Search from '@lucide/svelte/icons/search';
@@ -10,7 +11,7 @@
   let results = $state([]);
   let searching = $state(false);
   let selectedIndex = $state(0);
-  let inputEl;
+  let inputEl = $state();
 
   // Mirror the real sidebar nav (icons + routes) so the palette never drifts
   // from it — one source of truth in navItems.js.
@@ -26,21 +27,31 @@
   }
 
   let debounce;
-  function onInput() {
+  let request = 0;
+  function onInput(event) {
+    const term = event.currentTarget.value.trim();
+    const id = ++request;
     clearTimeout(debounce);
     selectedIndex = 0;
-    if (!query.trim()) { results = []; return; }
-    searching = true;
+    results = [];
+    searching = !!term;
+    if (!term) return;
     debounce = setTimeout(async () => {
       try {
-        const r = await api.search(query, '', 8);
-        results = Array.isArray(r) ? r : [];
-      } catch { results = []; }
-      searching = false;
-    }, 200);
+        const r = await api.recall(term, { k: 8, project: prefs.project || undefined });
+        if (id === request) results = r.memories || [];
+      } catch {
+        if (id === request) results = [];
+      } finally {
+        if (id === request) searching = false;
+      }
+    }, 300);
   }
 
   function navigate(href) {
+    ++request;
+    clearTimeout(debounce);
+    searching = false;
     open = false;
     query = '';
     results = [];
@@ -48,10 +59,7 @@
   }
 
   function selectResult(mem) {
-    open = false;
-    query = '';
-    results = [];
-    goto(`/memories?id=${mem.id}`);
+    navigate('/memories/' + encodeURIComponent(mem.id.replace(/^memory:/, '')));
   }
 
   function handleKeydown(e) {
@@ -83,7 +91,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="overlay" onclick={() => open = false}>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="palette" onclick={(e) => e.stopPropagation()} role="dialog">
+    <div class="palette" onclick={(e) => e.stopPropagation()} role="dialog" tabindex="-1" aria-label="Search memories or jump to a page">
       <div class="search-wrap">
         <Search class="search-icon" size={16} />
         <input
@@ -119,8 +127,8 @@
               class:selected={selectedIndex === i + filteredPages.length}
               onclick={() => selectResult(mem)}
             >
-              <span class="item-type">{mem.memory_type}</span>
-              <span class="item-text">{mem.summary || (mem.content || '').slice(0, 80)}</span>
+              <span class="item-type">{mem.kind}</span>
+              <span class="item-text">{(mem.memory ?? mem.summary ?? '').slice(0, 120)}</span>
             </button>
           {/each}
         </div>

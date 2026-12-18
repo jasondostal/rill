@@ -94,7 +94,7 @@ struct UndoToast: View {
 		let t = theme.tokens
 		HStack(spacing: 10) {
 			Image(systemName: "trash").font(.system(size: 11)).foregroundColor(t.textDim)
-			Text("Forgot “\(String(entry.memory.summary.prefix(32)))\(entry.memory.summary.count > 32 ? "…" : "")”")
+			Text("Forgot “\(String(entry.memory.text.prefix(32)))\(entry.memory.text.count > 32 ? "…" : "")”")
 				.font(.system(size: 12)).foregroundColor(t.text).lineLimit(1)
 			Spacer()
 			Button { state.restoreUndo() } label: {

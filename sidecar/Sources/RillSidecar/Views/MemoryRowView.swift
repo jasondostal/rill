@@ -16,11 +16,11 @@ struct MemoryRowView: View {
 		HStack(alignment: .top, spacing: 9) {
 			KindDot(kind: memory.kind).padding(.top, 4)
 			VStack(alignment: .leading, spacing: 4) {
-				Text(memory.summary)
+				Text(memory.text)
 					.font(.system(size: 13)).foregroundColor(t.text)
 					.lineLimit(2).fixedSize(horizontal: false, vertical: true)
 				HStack(spacing: 5) {
-					if memory.pinned { Image(systemName: "star.fill").font(.system(size: 8)).foregroundColor(t.accent) }
+					if memory.pinned == true { Image(systemName: "star.fill").font(.system(size: 8)).foregroundColor(t.accent) }
 					Mono(metaLine, size: 10.5, color: t.textFaint)
 				}
 			}
@@ -28,7 +28,7 @@ struct MemoryRowView: View {
 			Group {
 				if hovering {
 					HStack(spacing: 4) {
-						IconButton(system: memory.pinned ? "star.fill" : "star") { Task { await state.togglePin(memory) } }
+						IconButton(system: memory.pinned == true ? "star.fill" : "star") { Task { await state.togglePin(memory) } }
 						IconButton(system: "trash") { state.forget(memory) }
 					}
 				} else {
@@ -49,7 +49,7 @@ struct MemoryRowView: View {
 
 	private var metaLine: String {
 		var parts = [memory.kind]
-		if !memory.author.isEmpty { parts.append(memory.author) }
+		if let author = memory.author, !author.isEmpty { parts.append(author) }
 		if let p = memory.project, !p.isEmpty { parts.append(p) }
 		return parts.joined(separator: " · ")
 	}

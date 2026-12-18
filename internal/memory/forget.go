@@ -27,19 +27,24 @@ func (s *Store) Forget(ctx context.Context, memoryID string) error {
 		return err
 	}
 
-	stmt := fmt.Sprintf(`UPDATE %s SET is_active = false, updated_at = time::now();`, memoryID)
+	if detail == nil {
+		return nil
+	}
+	ts := now()
+	stmt := fmt.Sprintf(`UPDATE %s SET is_active = false, updated_at = %s;`, memoryID, EscapeDatetime(ts))
+	if detail.Origin != "" {
+		_, event := eventInsert(ctx, memoryID, "forget", ts, "", "")
+		return s.commitEvent(ctx, event, stmt)
+	}
 	if _, err := s.db.SQL(ctx, stmt, true); err != nil {
 		return err
 	}
 
 	// Recompute derived_card on each mentioned entity. The fetchMemoriesForEntity
 	// query filters by is_active = true, so a forgotten memory drops out.
-	if detail != nil {
-		for _, e := range detail.MentionedEntities {
-			_ = s.recomputeDerivedCard(ctx, e.ID)
-		}
+	for _, e := range detail.MentionedEntities {
+		_ = s.recomputeDerivedCard(ctx, e.ID)
 	}
-
-	_ = s.markOrientStale(ctx, "global")
-	return nil
+	_, err = s.db.SQL(ctx, "DELETE orient_cache RETURN NONE;", true)
+	return err
 }

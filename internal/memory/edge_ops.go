@@ -39,7 +39,7 @@ func (s *Store) AddEdge(ctx context.Context, edge EdgeDecl, author string) (*Edg
 			return nil, err
 		}
 		if !exists {
-			return nil, errs("entity %s does not exist — declare it via remember() before linking", recID)
+			return nil, errs("entity %s does not exist, choose an existing entity", recID)
 		}
 	}
 
