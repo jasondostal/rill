@@ -92,7 +92,7 @@ func TestSplitRecordID_Valid(t *testing.T) {
 		{"memory:abc123", "memory", "abc123", true},
 		{"memory:abc_123", "memory", "abc_123", true},
 		{"memory:abc-123", "memory", "abc-123", true},
-		{"auth_token:89fr1pri0xjw496vs785", "auth_token", "89fr1pri0xjw496vs785", true},
+		{"auth_token:1example000000000000", "auth_token", "1example000000000000", true},
 		{"", "", "", false},
 		{"no-colon", "", "", false},
 		{":empty-table", "", "", false},
