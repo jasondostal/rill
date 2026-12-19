@@ -7,6 +7,10 @@
 !internal/**/*.go
 !internal/db/schema.surql
 !internal/memory/discovery.txt
+!internal/dream/extract.txt
+!internal/dream/check.txt
+!internal/dream/summary.txt
+!internal/dream/reconcile.txt
 !internal/server/webui/index.html
 !frontend/package.json
 !frontend/package-lock.json
