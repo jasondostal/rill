@@ -241,3 +241,37 @@ func TestLocalQuestionKeepsSourcesAheadOfHubMentions(t *testing.T) {
 		t.Fatal("reviewed source hidden")
 	}
 }
+
+func TestDetailedQuestionKeepsLocalMatchesAndAddsEvidence(t *testing.T) {
+	var primary []MemoryHit
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		primary = append(primary, MemoryHit{ID: id})
+	}
+	direct := directLists(nil, nil, primary)
+	review := rankedList{name: "evidence", hits: []MemoryHit{primary[3], {ID: "review"}}}
+	graph := rankedList{name: "graph", hits: []MemoryHit{{ID: "neighbor"}, primary[4]}}
+	q := RecallQuery{Query: "Which chart layout was chosen for Gallery on the small display?", K: 7, Explain: true}
+	got := rankRecall(direct, graph, review, q, now())
+	for i, row := range primary {
+		if got[i].ID != row.ID {
+			t.Errorf("direct rank %d changed to %s", i+1, got[i].ID)
+		}
+	}
+	if len(got) != 7 || len(got[3].Signals) != 2 || len(got[4].Signals) != 2 {
+		t.Errorf("lost paths: %+v", got)
+	}
+	// Explicit lookups still follow the entity even if it has a long name.
+	graph.exactEntity = true
+	q.Query = "Gallery On The Hill"
+	if page := rankRecall(direct, graph, review, q, now()); page[0].ID == "a" {
+		t.Error("ignored explicit relationship")
+	}
+}
+
+func TestPreferCorrectionOverWhatItReplaced(t *testing.T) {
+	claim := RecallFinding{Finding: Finding{Kind: "correction", Sources: []string{"now"}, Earlier: []string{"old"}}, Relation: &Relation{}}
+	hits := []MemoryHit{{ID: "old"}, {ID: "now"}}
+	if includeSupport(hits, claim, 1) != "now" || hits[0].ID != "now" {
+		t.Fatal("obsolete account before its explicit correction")
+	}
+}

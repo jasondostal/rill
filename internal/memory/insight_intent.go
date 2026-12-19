@@ -56,7 +56,7 @@ func asksAboutWork(query string) bool {
 // turn a proposal, a plan or an absence of evidence into permission.
 var (
 	permissionQuestion = regexp.MustCompile(`(?i)\b(?:can (?:i|you|we)|may (?:i|you|we)|permi(?:ssion|tted)|approv(?:al|ed)|cleared|allowed|okay (?:for|to)|authorized)\b`)
-	pastQuestion       = regexp.MustCompile(`(?i)\b(?:original(?:ly)?|previous(?:ly)?|earlier|before then|history|back then|at first|used to|initial(?:ly)?|at the time)\b`)
+	pastQuestion       = regexp.MustCompile(`(?i)\b(?:original(?:ly)?|previous(?:ly)?|earlier|before then|history|back then|at first|(?:was|were|did) (?:our|its|their|the) first|used to|initial(?:ly)?|at the time)\b`)
 	explicitAuthority  = regexp.MustCompile(`(?i)\b(?:approv(?:al|ed)|authori[sz](?:ed|ation)|permi(?:ssion|tted)|allow(?:ed|s)|withdrew|withdrawn|on hold|paused|suspended|go.ahead|cleared|forbids?|prohibited|must not|do not)\b`)
 	provisional        = regexp.MustCompile(`(?i)\b(?:propos(?:al|ed)|unagreed|not (?:yet )?(?:agreed|chosen|confirmed)|considering|undecided|awaiting|still needs|has yet to|plans? to|asked to|before (?:further|starting|implementing))\b`)
 	statusQuestion     = regexp.MustCompile(`(?i)\b(?:has|have|now|current(?:ly)?|still|latest|today|already|actually|yet|built|progress|completed)\b`)

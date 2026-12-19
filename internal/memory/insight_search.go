@@ -3,6 +3,7 @@ package memory
 import (
 	"cmp"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ func insightTerms(text string) map[string]bool {
 			continue
 		}
 		switch w {
-		case "may", "could", "please", "tell", "use", "using", "now", "current", "currently", "still", "about", "again", "know", "used", "anymore", "latest", "really", "supposed", "okay", "own", "new":
+		case "may", "could", "please", "tell", "use", "using", "now", "current", "currently", "still", "about", "again", "know", "used", "anymore", "latest", "really", "make", "more", "whole", "supposed", "okay", "own", "new":
 			continue
 		case "remember", "remembering", "remembered", "captured", "capturing", "capture", "recording":
 			w = "capture"
@@ -103,7 +104,13 @@ func (v insight) relevance(phrase string, terms, primary map[string]bool, index 
 		}
 		score += weight
 	}
-	if !strong {
+	// Detailed historical questions often match a different release
+	// or milestone of the same product. Require more than its name.
+	if len(terms) >= 6 && topics*3 <= len(terms) && pastQuestion.MatchString(phrase) {
+		return 0
+	}
+	// A single shared term needs corroboration in a matching original.
+	if !strong || len(terms) >= 4 && topics < 2 && !(direct && clues >= 2) {
 		return 0
 	}
 	if topics == 1 && clues > 1 && named > 0 && len(terms) <= 3 {
@@ -168,6 +175,51 @@ func (a insight) overlaps(b insight) bool {
 	})
 }
 
+// A two-word detail present in the question and a direct source can
+// distinguish two decisions about the same product. Do not substitute
+// a finding that has neither word, even in its cited passages.
+func directDetails(phrase string, names []string, hits []MemoryHit) []map[string]bool {
+	if len(hits) == 0 {
+		return nil
+	}
+	var text strings.Builder
+	for _, h := range hits {
+		text.WriteString(" " + entityPhrase(sourceBody(h)) + " \n")
+	}
+	var details []map[string]bool
+	words := strings.Fields(phrase)
+	for i := 1; i < len(words); i++ {
+		a, b := words[i-1], words[i]
+		if len(a) < 3 || len(b) < 3 || keywordStop[a] || keywordStop[b] {
+			continue
+		}
+		pair := a + " " + b
+		// coversNames already requires evidence for aliases and renames.
+		if slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, " "+pair+" ") }) {
+			continue
+		}
+		if strings.Contains(text.String(), " "+pair+" ") {
+			if keys := insightTerms(pair); len(keys) == 2 {
+				details = append(details, keys)
+			}
+		}
+	}
+	return details
+}
+
+func (v insightIndex) missesDetail(details []map[string]bool) bool {
+	for _, pair := range details {
+		found := false
+		for w := range pair {
+			found = found || v.content[w] || v.quote[w]
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
+}
+
 func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int) []insight {
 	if len(rows) == 0 || limit <= 0 {
 		return nil
@@ -184,6 +236,7 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	}
 	terms := insightTerms(query)
 	phrase := entityPhrase(query)
+	details := directDetails(phrase, names, hits[:min(len(hits), taskPrimary)])
 	df := map[string]int{}
 	index := make([]insightIndex, len(rows))
 	for i, r := range rows {
@@ -199,7 +252,7 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	var ranked []candidate
 	var latest time.Time
 	for i, r := range rows {
-		if !r.coversNames(names, originals) {
+		if !r.coversNames(names, originals) || index[i].missesDetail(details) {
 			continue
 		}
 		if collaboration && r.Section != "collaboration" && r.Section != "preference" {
@@ -301,15 +354,96 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 		if current && item.Historical && len(out) > 0 && !out[0].Historical && item.Kind != "conflict" {
 			continue
 		}
+		if !history {
+			item.checkLater(terms, hits[:min(len(hits), taskPrimary)])
+		}
 		out = append(out, item)
 	}
 	return out
 }
 
-// Make the leading interpretation checkable without counting an original
-// twice. Reserve one result on the first page for its best current source.
-// Do not displace the leading direct result or rerank a one-hit lookup.
+var changeLanguage = regexp.MustCompile(`(?i)\b(?:withdrawn?|withdrew|lifted|approved|went live|shipped|rescinded|released|revok(?:e|ed)|cancel(?:led|ed)?|correction|corrected|mistaken|replac(?:e|ed)|instead|changed?|moved|supersed(?:e|ed)|no longer|do not|don't|hold off|on hold|from now on|actually|now)\b`)
+
+// A later correction can be local-only or still awaiting a review. Flag
+// a direct match for comparison without giving it the status of a verified
+// conclusion. A project or owner's name alone is insufficient.
+func (r *insight) checkLater(query map[string]bool, hits []MemoryHit) {
+	if r.Historical || r.EvidenceThrough.IsZero() || len(hits) == 0 {
+		return
+	}
+	// Prefer the requested scope over generic action words. Two notices
+	// can both concern a print order but apply to different editions.
+	ignore := insightTerms(r.Project + " " + r.Relation.Subject)
+	topic := map[string]bool{}
+	for _, field := range []string{r.Scope, r.Relation.Object} {
+		for w := range insightTerms(field) {
+			if query[w] && !ignore[w] && len(w) > 2 && !isAllDigits(w) {
+				topic[w] = true
+			}
+		}
+		if len(topic) > 0 {
+			break
+		}
+	}
+	if len(topic) == 0 {
+		return
+	}
+	latest := r.EvidenceThrough
+	at := now()
+	for _, h := range hits {
+		if h.Historical || h.Project != r.Project || h.Kind == "rule" || r.reviewed[h.ID] ||
+			h.ValidFrom != nil && h.ValidFrom.After(at) || h.ValidUntil != nil && !h.ValidUntil.After(at) {
+			continue
+		}
+		filed, err := time.Parse(time.RFC3339Nano, cmp.Or(h.UpdatedAt, h.CreatedAt))
+		if err != nil || !filed.After(r.EvidenceThrough) || slices.ContainsFunc(r.inputs, func(ref dream.Ref) bool { return ref.ID == h.ID }) {
+			continue
+		}
+		body := sourceBody(h)
+		if !changeLanguage.MatchString(body) {
+			continue
+		}
+		words := insightTerms(body)
+		matched := 0
+		for w := range topic {
+			if words[w] {
+				matched++
+			}
+		}
+		if matched < min(2, len(topic)) {
+			continue
+		}
+		r.NewerEvidence = append(r.NewerEvidence, h.ID)
+		if filed.After(latest) {
+			latest = filed
+			r.PossibleUpdate = h.ID
+		}
+	}
+}
+
+// Surface a possible local correction or a verified replacement before
+// the obsolete account. Otherwise preserve the direct lead and reserve
+// one place for the source of the first interpretation.
 func includeSupport(hits []MemoryHit, claim RecallFinding, k int) string {
+	preferred := claim.PossibleUpdate
+	if preferred == "" && !claim.Historical && len(hits) > 0 && (claim.Kind == "correction" || claim.Kind == "change") && slices.Contains(claim.Earlier, hits[0].ID) {
+		for _, h := range hits {
+			if !h.Historical && slices.Contains(claim.Sources, h.ID) {
+				preferred = h.ID
+				break
+			}
+		}
+	}
+	if preferred != "" {
+		for i, h := range hits {
+			if h.ID == preferred && i > 0 {
+				copy(hits[1:i+1], hits[:i])
+				hits[0] = h
+				return h.ID
+			}
+		}
+		return ""
+	}
 	if k < 2 || claim.Relation == nil || claim.Historical || claim.Kind == "conflict" {
 		return ""
 	}

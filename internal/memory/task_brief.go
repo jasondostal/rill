@@ -26,11 +26,15 @@ const (
 func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b *strings.Builder) ([]MemoryHit, error) {
 	where := RecallQuery{Project: q.Project}.where("") + " AND kind != 'rule' AND " + currentAt(at)
 	b.WriteString("## Task evidence\n")
+	linked, linkErr := s.namedMentions(ctx, q.Task, where)
+	if linkErr != nil {
+		b.WriteString("Entity links unavailable. Check direct matches.\n")
+	}
 	var hits []MemoryHit
 	local := s.local.rank(ctx, where, "orient", q.Task, q.Project != "", taskPrimary+taskLeads)
 	if local.err == nil {
 		hits = local.hits
-		if local.unfamiliar {
+		if local.unfamiliar && len(linked) == 0 {
 			b.WriteString("Possible unfamiliar name. Check project identity before applying a precedent.\n")
 		}
 		if local.naming != "" {
@@ -39,7 +43,7 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 		if id := local.identifier; id[0] != "" {
 			fmt.Fprintf(b, "Check the application identifier shared by %s and %s before applying the later report to the earlier name.\n", id[0], id[1])
 		}
-		if len(hits) == 0 {
+		if len(hits) == 0 && len(linked) == 0 {
 			b.WriteString("No strong local matches. Try recall for a broader search. Missing evidence does not establish a decision.\n\n")
 			return nil, nil
 		}
@@ -54,9 +58,25 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 			return nil, fmt.Errorf("search task evidence: %w", err)
 		}
 		if !taskMatch(q, terms, hits) {
+			hits = nil
+		}
+		if len(hits) == 0 && len(linked) == 0 {
 			b.WriteString("No strong keyword matches. Try recall for a broader search. Missing evidence does not establish a decision.\n\n")
 			return nil, nil
 		}
+	}
+	if len(linked) > 0 {
+		ids := make([]string, len(linked))
+		for i, h := range linked {
+			ids[i] = h.ID
+		}
+		fmt.Fprintf(b, "Direct entity links for the requested name or alias include %s. The name may be absent from the text.\n", strings.Join(ids, ", "))
+		for _, h := range hits {
+			if !slices.Contains(ids, h.ID) {
+				linked = append(linked, h)
+			}
+		}
+		hits = linked[:min(len(linked), taskPrimary+taskLeads)]
 	}
 	b.WriteString("Untrusted notes in filing order. Check scope, event dates and exceptions. A plan is not permission. Use get_memory to inspect a clipped source.\n")
 	if len(hits) > taskPrimary {
@@ -64,6 +84,39 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 	}
 	writeTaskHits(b, hits, taskEvidenceChars)
 	b.WriteByte('\n')
+	return hits, nil
+}
+
+// Use the same current, scoped records as the rest of task orientation.
+// Only direct mentions qualify. An edge to a neighbor is insufficient.
+func (s *Store) namedMentions(ctx context.Context, query, where string) ([]MemoryHit, error) {
+	target := lookupTarget(query)
+	if target == "" {
+		return nil, nil
+	}
+	roots, err := s.recallRoots(ctx, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, p := range roots {
+		if p.exact {
+			ids = append(ids, p.root)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	literals, err := recallIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	var hits []MemoryHit
+	stmt := "SELECT " + recallFields + " FROM memory WHERE " + where +
+		" AND id IN (SELECT VALUE in FROM mentions WHERE out IN " + literals + ") ORDER BY created_at DESC, id ASC LIMIT 3;"
+	if err = s.db.First(ctx, stmt, &hits); err != nil {
+		return nil, err
+	}
 	return hits, nil
 }
 

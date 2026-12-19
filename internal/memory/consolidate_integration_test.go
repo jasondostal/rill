@@ -489,3 +489,70 @@ func TestCorrectingEitherSideOfADispute(t *testing.T) {
 		t.Fatalf("correction not applied: %+v %v", v, err)
 	}
 }
+
+// A writer need not wait for a review, or even be eligible for one, to
+// correct older guidance. The only comparison here can happen locally.
+func TestLocalCorrectionAfterReview(t *testing.T) {
+	s, w := autoStore(t)
+	ctx := WithSource(verifiedWriter(t.Context()), Source{Channel: "mcp", Project: "studio"})
+	prior, err := w.Capture(ctx, "The Gallery approved printing the summer guide today.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s.auto.complete = func(context.Context) dream.Complete {
+		return func(_ string, data any, name string, _ map[string]any, _ int) (json.RawMessage, int64, error) {
+			calls++
+			if name == "checks" {
+				return []byte(`{"reviews":{"f1":{"statement":"supported","link":"supported"}}}`), 1, nil
+			}
+			return automaticDraft(dream.Fact{Subject: "Gallery", Predicate: "approved printing", Object: "summer guide", Scope: "Summer guide", Category: "decision", Kind: "report", Salience: "handoff", Text: "The Gallery approved printing the summer guide.", Quotes: []dream.Quote{{ID: "n1", Role: "support", Text: "p1"}}}), 1, nil
+		}
+	}
+	if did, err := s.consolidateOnce(ctx); err != nil || !did {
+		t.Fatalf("review failed %v", err)
+	}
+	q := RecallQuery{Project: "studio", Query: "Can we print the summer guide?", K: 3}
+	check := func(want string) {
+		t.Helper()
+		v, err := s.Recall(ctx, q)
+		if err != nil || len(v.Findings) != 1 {
+			t.Fatalf("review missing %v %+v", err, v)
+		}
+		f := v.Findings[0]
+		if f.PossibleUpdate != want || (want == "") != (len(f.NewerEvidence) == 0) {
+			t.Errorf("later note not distinguished, got %+v, want %q", f, want)
+		}
+		if want != "" && (len(v.Memories) == 0 || v.Memories[0].ID != want || v.Caution == "" || len(f.NewerEvidence) != 1 || f.NewerEvidence[0] != want) {
+			t.Errorf("later direct evidence missing: %+v", v)
+		}
+		if f.Sources[0] != prior.MemoryID {
+			t.Error("review was edited by unreviewed text")
+		}
+		b, err := s.Orient(ctx, OrientQuery{Project: "studio", Task: q.Query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead, old := strings.Index(b.Rendered, "Newer original evidence"), strings.Index(b.Rendered, "approved printing")
+		if old < 0 || want == "" && lead != -1 || want != "" && (lead < 0 || lead > old || !strings.Contains(b.Rendered[:old], "withdrawn")) {
+			t.Errorf("wrong order or stale decision for %q: %s", want, b.Rendered)
+		}
+	}
+	check("")
+	if _, err = w.Capture(ctx, "Confidential. The Gallery has withdrawn the winter poster."); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	id, err := w.Capture(ctx, "Confidential. Permission to print the summer guide was withdrawn. Wait for a new proof.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if did, err := s.consolidateOnce(ctx); err != nil || did || calls != 2 {
+		t.Fatalf("private text sent to reviewer %v %d", err, calls)
+	}
+	check(id.MemoryID)
+	if err = w.Forget(ctx, id.MemoryID); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+}

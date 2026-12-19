@@ -274,6 +274,9 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 	result.Memories = rankRecall(direct, graph, citations, window, at)
 	if window.K == 0 {
 		trace.Support = includeSupport(result.Memories, result.Findings[0], q.K)
+		if result.Findings[0].PossibleUpdate != "" {
+			result.Caution = "A newer original may change the answer. Compare it with the older review before relying on it."
+		}
 		result.Memories = result.Memories[:min(q.K, len(result.Memories))]
 	}
 	if len(result.Memories) > 0 {
@@ -323,20 +326,24 @@ type rankedList struct {
 	via         map[string]string
 }
 
-// Local ranking has already compared the question with the passages. A
-// broad entity (for example, a whole project) is useful for discovery but
-// its newest mentions can displace every direct match. Keep the same three
-// leading sources used to seed graph expansion. Let the graph compete on
-// equal terms for an exact name or alias lookup and for the rest of the page.
-// Preserve the full RRF score and all paths for inspection.
+// Keep local passage order for a detailed question. A broad graph hub
+// or a review of a different detail can otherwise fill the page. Short
+// topics keep the reviewed seed set, and exact names use the full graph.
+// All votes and scores remain available for inspection. includeSupport
+// can still bring a reviewed correction onto the first page.
 func rankRecall(direct []rankedList, graph, citations rankedList, q RecallQuery, at time.Time) []MemoryHit {
 	lists := append(slices.Clone(direct), graph, citations)
-	if len(direct) == 0 || direct[0].name != "local" || graph.exactEntity || len(graph.hits) == 0 {
+	if len(direct) == 0 || direct[0].name != "local" || graph.exactEntity || len(graph.hits)+len(citations.hits) == 0 {
 		return rankLists(lists, q, at)
 	}
 	head, all := q, q
 	head.K, all.K = graphSeedCount, 0
-	leading := rankLists(append(slices.Clone(direct), citations), head, at)
+	primary := append(slices.Clone(direct), citations)
+	if len(insightTerms(q.Query)) >= 3 {
+		head.K = min(defaultRecallK, len(direct[0].hits))
+		primary = direct
+	}
+	leading := rankLists(primary, head, at)
 	ranked := rankLists(lists, all, at)
 	for i, h := range leading {
 		// The full candidate set includes every direct hit.

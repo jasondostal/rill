@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,20 @@ func namesEntity(query string, row EntityRow) bool {
 	return false
 }
 
+// Remove only a request for records. Leave the entire subject intact,
+// including any qualifiers. An alias for a project cannot answer a more
+// specific question about what the owner approved for that project.
+var lookupPrefix = regexp.MustCompile(`(?i)^(?:(?:what|which|show(?: me)?|find|list) (?:(?:earlier|old|previous|past|saved|my|all) )?(?:notes|memories|records) (?:mention(?:ing)?|reference|about|on|for|refer to)|what (?:do|did) (?:we|you) (?:remember|know) about|tell me about)\s+`)
+
+func lookupTarget(query string) string {
+	text := strings.TrimSpace(query)
+	target := lookupPrefix.ReplaceAllString(text, "")
+	if target == text && (strings.Contains(text, "?") || len(strings.Fields(text)) > 5) {
+		return ""
+	}
+	return strings.Trim(target, " \"?.")
+}
+
 // Match names even when the original note never named the entity. Explicit
 // roots take precedence over inferred ones, especially for common hub nodes.
 func (s *Store) recallRoots(ctx context.Context, query string, seeds []MemoryHit) ([]graphPath, error) {
@@ -79,13 +94,16 @@ func (s *Store) recallRoots(ctx context.Context, query string, seeds []MemoryHit
 	if err := s.db.First(ctx, stmt, &named); err != nil {
 		return nil, err
 	}
+	phrase := entityPhrase(cmp.Or(lookupTarget(query), query))
 	var roots []graphPath
 	for _, n := range named {
 		if namesEntity(query, n) {
-			phrase := entityPhrase(query)
 			exact := entityPhrase(n.Name) == phrase || slices.ContainsFunc(n.Aliases, func(a string) bool { return entityPhrase(a) == phrase })
 			roots = append(roots, graphPath{root: n.ID, target: n.ID, exact: exact})
 		}
+	}
+	if slices.ContainsFunc(roots, func(p graphPath) bool { return p.exact }) {
+		roots = slices.DeleteFunc(roots, func(p graphPath) bool { return !p.exact })
 	}
 	if len(roots) > 0 || len(seeds) == 0 {
 		return roots[:min(maxRoots, len(roots))], nil

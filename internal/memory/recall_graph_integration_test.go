@@ -277,3 +277,40 @@ func TestRecallSharedEvidence(t *testing.T) {
 		t.Fatal("one shared note is insufficient")
 	}
 }
+
+func TestTaskCanUseAnExactAlias(t *testing.T) {
+	writer := newTestStore(t)
+	s := NewFreeform(writer.db, nil)
+	ctx := t.Context()
+	next := now().Add(24 * time.Hour)
+	write := func(text, project string, from *time.Time) string {
+		t.Helper()
+		r, err := writer.Remember(ctx, RememberPayload{Summary: text, Kind: KindDecision, Author: "test", Project: project, ValidFrom: from, Entities: []EntityDecl{{Type: EntityProject, Name: "Gallery", Aliases: []string{"Glass Castle"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.MemoryID
+	}
+	id := write("Calibrate the viewfinder.", "museum", nil)
+	write("Other project.", "elsewhere", nil)
+	write("Scheduled exhibit.", "museum", &next)
+	lookup := func(query string, want bool) {
+		t.Helper()
+		out, err := s.Orient(ctx, OrientQuery{Project: "museum", Task: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.Rendered, id) != want || strings.Contains(out.Rendered, "Other project.") || strings.Contains(out.Rendered, "Scheduled exhibit.") {
+			t.Errorf("unexpected lookup: %s", out.Rendered)
+		}
+	}
+	for _, q := range []string{"Glass Castle", "Which earlier notes mention Glass Castle?", "What do we know about Glass Castle?"} {
+		lookup(q, true)
+	}
+	lookup("Is shipping the Glass Castle poster approved?", false)
+	lookup("Which earlier notes mention Glass Castle West?", false)
+	if err := s.Forget(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	lookup("Glass Castle", false)
+}

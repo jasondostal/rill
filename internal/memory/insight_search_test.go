@@ -82,3 +82,43 @@ func TestChoiceQuestionPrefersDecisionStatus(t *testing.T) {
 		t.Fatalf("missing approval state %+v", got)
 	}
 }
+
+func TestSharedNameOrIncidentalWordingIsNotAnAnswer(t *testing.T) {
+	theme := convertFact(dream.Page{Project: "lake"}, dream.Fact{Subject: "LakeLab", Predicate: "prefers", Object: "primary colors", Scope: "LakeLab colors", Text: "LakeLab prefers primary colors across the whole interface.", Quotes: []dream.Quote{{ID: "one", Role: "support", Text: "Edit the whole palette."}}})
+	selection := convertFact(dream.Page{Project: "lake"}, dream.Fact{Subject: "LakeLab", Predicate: "released", Object: "the first tablet app", Scope: "LakeLab app", Text: "The LakeLab app shipped on Monday.", Quotes: []dream.Quote{{ID: "two", Role: "support", Text: "The original app shipped on Monday."}}})
+	source := []MemoryHit{{ID: "two", Project: "lake", Memory: "The original app shipped on Monday."}, {ID: "relevant", Project: "lake", Memory: "The first LakeLab app used a large lock screen timer."}}
+	for _, q := range []string{"How long does a LakeLab export take after an edit of the whole lake?", "Did the original LakeLab app include a lock screen timer?"} {
+		if f := relevantInsights(q, []insight{theme, selection}, source, 3); len(f) != 0 {
+			t.Errorf("off-topic interpretation for %q: %s", q, f[0].Text)
+		}
+	}
+	if f := relevantInsights("Which colors does LakeLab prefer?", []insight{theme, selection}, source, 3); len(f) == 0 || f[0].Text != theme.Text {
+		t.Fatal("lost the real preference")
+	}
+}
+
+func TestCompareOnlyLaterEvidenceAboutThisDecision(t *testing.T) {
+	at := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	claim := convertFact(dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "original", Revision: at}}}, dream.Fact{Scope: "Summer guide", Subject: "Gallery", Object: "print order", Text: "Gallery approved the summer guide.", Quotes: []dream.Quote{{ID: "original", Role: "support"}}})
+	claim.reviewed = map[string]bool{"already-read": true}
+	newer := at.Add(time.Hour).Format(time.RFC3339)
+	old := at.Add(-time.Hour).Format(time.RFC3339)
+	future := now().Add(time.Hour)
+	for _, tc := range []struct {
+		hit  MemoryHit
+		want bool
+	}{
+		{MemoryHit{ID: "other", Project: "gallery", UpdatedAt: newer, Memory: "Approval for the winter guide was withdrawn."}, false},
+		{MemoryHit{ID: "other-project", Project: "fair", UpdatedAt: newer, Memory: "Summer guide cancelled."}, false},
+		{MemoryHit{ID: "future", Project: "gallery", UpdatedAt: newer, Memory: "Summer guide cancelled.", ValidFrom: &future}, false},
+		{MemoryHit{ID: "old", Project: "gallery", UpdatedAt: old, Memory: "Summer guide cancelled."}, false},
+		{MemoryHit{ID: "already-read", Project: "gallery", UpdatedAt: newer, Memory: "Summer guide cancelled."}, false},
+		{MemoryHit{ID: "later", Project: "gallery", UpdatedAt: newer, Memory: "Summer guide cancelled."}, true},
+	} {
+		current := claim
+		current.checkLater(insightTerms("Can I print the summer guide?"), []MemoryHit{tc.hit})
+		if (current.PossibleUpdate != "") != tc.want {
+			t.Errorf("incorrect warning on %s", tc.hit.ID)
+		}
+	}
+}

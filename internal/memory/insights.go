@@ -45,6 +45,7 @@ type insight struct {
 	level    string
 	overview bool
 	inputs   []dream.Ref
+	reviewed map[string]bool // shared, immutable for the lifetime of this view
 }
 
 func convertFact(p dream.Page, f dream.Fact) insight {
@@ -125,6 +126,7 @@ func (r *reviews) resolve() []insight {
 				continue
 			}
 			v := convertFact(p, f)
+			v.reviewed = r.done
 
 			// Date transient states from the evidence. A prior experimental
 			// milestone cannot describe the current deployment by default.
@@ -189,7 +191,7 @@ func (r *reviews) resolve() []insight {
 // A relationship can bring in another original or a qualified exception.
 func (r insight) vote(primary []MemoryHit) (Finding, bool) {
 	f := r.Finding
-	if r.Kind == "conflict" {
+	if r.Kind == "conflict" || r.PossibleUpdate != "" {
 		return f, false
 	}
 	direct := map[string]bool{}
@@ -312,7 +314,9 @@ func writeInsights(b *strings.Builder, rows []insight) map[string]bool {
 			}
 		}
 		label := r.Section
-		if r.Historical {
+		if r.PossibleUpdate != "" {
+			label = "check newer original · " + label
+		} else if r.Historical {
 			label = "earlier report · " + label
 		}
 		if r.Kind != "report" {

@@ -168,6 +168,9 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 			recent = recent[1:]
 		}
 	}
+	if task != nil {
+		writeNewerMatches(&b, chosen, anchors, at)
+	}
 	b.WriteString(interpretations.String())
 	if task != nil && len(chosen) > 0 {
 		// A relevant relationship can lead to text the direct ranker
@@ -326,4 +329,30 @@ func writeOriginal(b *strings.Builder, row MemoryRow, at time.Time, size int) {
 		fmt.Fprintf(b, " (closed with %q)", truncateForOrient(row.Outcome, 240))
 	}
 	fmt.Fprintf(b, " (%s)\n", row.ID)
+}
+
+// Only quote the already scoped and rechecked task sources. The new note
+// may never be eligible for comparison by the background worker.
+func writeNewerMatches(b *strings.Builder, chosen []insight, hits []MemoryHit, at time.Time) {
+	shown := map[string]bool{}
+	for _, v := range chosen {
+		if v.PossibleUpdate == "" || shown[v.PossibleUpdate] {
+			continue
+		}
+		for _, h := range hits {
+			if h.ID != v.PossibleUpdate {
+				continue
+			}
+			if len(shown) == 0 {
+				b.WriteString("## Newer original evidence\nCheck these later notes before relying on the older conclusions. They may change the answer.\n")
+			}
+			filed, _ := time.Parse(time.RFC3339Nano, cmp.Or(h.UpdatedAt, h.CreatedAt))
+			writeOriginal(b, MemoryRow{ID: h.ID, Kind: h.Kind, Author: h.Author, UpdatedAt: filed, Memory: sourceBody(h)}, at, 680)
+			shown[h.ID] = true
+			break
+		}
+	}
+	if len(shown) > 0 {
+		b.WriteByte('\n')
+	}
 }
