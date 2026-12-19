@@ -65,6 +65,7 @@ try {
   await visible('pre.details', 'indigo lens')
   await page.goto('/orient')
   await page.locator('pre.blob').waitFor()
+  await visible('.review', 'Manual review only')
   await labelled('Task').fill('Which lens should I use for the harbor signal?')
   await button('Find context').click()
   await visible('pre.blob', 'Task evidence')
@@ -95,8 +96,62 @@ try {
   await button('Close it').click()
   await row.waitFor({ state: 'detached' })
   assert.deepEqual(captured, [{ memory: note }, { memory: task }])
+  // Check both sides of a conflict and the admin withdrawal interaction
+  // without sending synthetic notes to an inference provider.
+  let hidden = false
+  const reviewID = 'dream_page:p' + 'a'.repeat(64)
+  const finding = {
+    section: 'decision', kind: 'conflict', text: 'The opening time is disputed.',
+    relation: { subject: 'Museum', predicate: 'opens at', object: 'an uncertain time' },
+    quotes: [{ id: 'memory:first', role: 'support', text: 'Open at six.' },
+      { id: 'memory:second', role: 'contrary', text: 'Open at seven.' }]
+  }
+  await page.route(host + '/api/dreams/**', route => {
+    const req = route.request()
+    const path = decodeURIComponent(new URL(req.url()).pathname)
+    if (path.endsWith('/status')) return route.fulfill({ json: {
+      state: 'ready', reviewed: 2, local_only: 1, pending: 0, conflicts: hidden ? 0 : 1,
+      daily_cents: 5, spend: {used: 500}, manage: true
+    } })
+    if (path.endsWith('/reviews')) return route.fulfill({ json: { reviews: [{
+      id: reviewID, published_at: '2026-01-01T12:00:00Z', inputs: 2, hidden, rejected: 0,
+      replacements: 0, findings: hidden ? [] : [finding]
+    }] } })
+    assert.equal(path, '/api/dreams/' + reviewID + '/visibility')
+    assert.equal(req.method(), 'POST')
+    assert.equal(req.postDataJSON().hidden, !hidden)
+    hidden = !hidden
+    return route.fulfill({ json: { hidden } })
+  })
+  await page.goto('/orient')
+  await visible('.review', '1 unresolved conflict')
+  await button('Inspect reviews').click()
+  await page.locator('.review-row > summary').click()
+  await page.locator('.findings summary').click()
+  await visible('.citation', 'Open at seven.')
+  await button('Hide review').click()
+  await visible('.review-row summary', 'Hidden')
+  await button('Restore review').click()
+  await visible('.review-row summary', 'Conflict')
+  assert.equal(hidden, false)
+  await page.route(host + '/api/recall', route => route.fulfill({ json: { findings: [finding], memories: [], entities: [] } }))
+  await page.goto('/search')
+  await page.locator('input.query').fill('museum hours')
+  await button('Search').click()
+  await visible('.findings', 'Unresolved conflict')
+  await page.locator('.findings summary').click()
+  assert.equal(await page.locator('.citation a').last().getAttribute('href'), '/memories/second')
+  await visible('.relation', 'Museum')
+  await page.route(host + '/api/recall', route => route.fulfill({ json: {
+    caution: 'Weak matches. Check the originals.',
+    memories: [{ id: 'memory:second', kind: 'note', memory: 'Open at seven.' }]
+  } }))
+  await page.locator('input.query').fill('unfamiliar topic')
+  await button('Search').click()
+  await visible('.caution', 'Weak matches.')
+  await visible('.hits', 'Open at seven.')
   assert.deepEqual(errors, [])
-  console.log('Browser passed. Note capture, pin, edit, dashboard, exact search, task, palette, forget, loop retry, snooze, close.')
+  console.log('Browser passed. Note capture, pin, edit, dashboard, exact search, task, palette, forget, loop retry, snooze, close. UI fixtures for conflicts and review visibility.')
 } catch (err) {
   console.error('Page:', new URL(page.url()).pathname, errors, (await page.locator('body').innerText()).slice(0, 460))
   throw err

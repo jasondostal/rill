@@ -103,6 +103,9 @@ export const api = {
             return resp.ok;
         } catch { return false; }
     },
+    dreamStatus: () => get('/api/dreams/status'),
+    reviews: (project) => get('/api/dreams/reviews' + (project ? '?' + new URLSearchParams({ project }) : '')).then(r => r.reviews),
+    setReviewHidden: (id, hidden) => post('/api/dreams/' + encodeURIComponent(id) + '/visibility', { hidden }),
     orient: ({ project, task } = {}) => {
         if (task) return post('/api/orient', { project, task });
         const query = project ? '?' + new URLSearchParams({ project }) : '';

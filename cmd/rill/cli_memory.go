@@ -228,12 +228,18 @@ func memRecallCmd() *cobra.Command {
 			if flagJSON {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
+			if res.Caution != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), res.Caution)
+			}
 			if res.Trace != nil {
 				var counts []string
 				for _, name := range slices.Sorted(maps.Keys(res.Trace.Candidates)) {
 					counts = append(counts, fmt.Sprintf("%s %d", name, res.Trace.Candidates[name]))
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "Candidates", strings.Join(counts, ", "))
+				if res.Trace.Support != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), "Included supporting source", res.Trace.Support)
+				}
 				if len(res.Trace.Unavailable) > 0 {
 					fmt.Fprintln(cmd.OutOrStdout(), "Unavailable", strings.Join(res.Trace.Unavailable, ", "))
 				}
@@ -251,6 +257,15 @@ func memRecallCmd() *cobra.Command {
 				}
 			}
 			for _, f := range res.Findings {
+				if f.Historical {
+					fmt.Fprintln(cmd.OutOrStdout(), "Earlier account. Check later evidence before acting.")
+				}
+				if flagExplain && f.Relation != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "  %s → %s → %s\n", f.Relation.Subject, f.Relation.Predicate, f.Relation.Object)
+					for _, q := range f.Quotes {
+						fmt.Fprintf(cmd.OutOrStdout(), "  %s (%s) %q\n", q.Role, q.ID, q.Text)
+					}
+				}
 				fmt.Fprintf(cmd.OutOrStdout(), "[interpretation · %s · %s · %s] %s\n  Sources %s\n", f.Section, f.Kind, f.Scope, f.Text, strings.Join(f.Sources, ", "))
 				if !f.EvidenceThrough.IsZero() {
 					fmt.Fprintln(cmd.OutOrStdout(), "  Evidence through", f.EvidenceThrough.Format(time.RFC3339))

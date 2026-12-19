@@ -86,13 +86,25 @@ struct SearchView: View {
 				Spacer()
 			} else if let error = state.searchError {
 				Text(error).font(.system(size: 12)).foregroundColor(t.destructive)
-			} else if state.searchResults.isEmpty {
+			} else if state.searchResults.isEmpty && state.searchFindings.isEmpty {
 				Spacer()
 				Text("Nothing here. Try a different word, or a name.")
 					.font(.system(size: 12.5)).foregroundColor(t.textDim).multilineTextAlignment(.center)
 				Spacer()
 			} else {
 				ScrollView {
+					if let caution = state.searchCaution {
+						Text(caution).font(.system(size: 12)).foregroundColor(t.textDim)
+							.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
+					}
+					if !state.searchFindings.isEmpty {
+						VStack(alignment: .leading, spacing: 7) {
+							Mono("INTERPRETATIONS", size: 9, weight: .semibold, color: t.textFaint)
+							ForEach(Array(state.searchFindings.enumerated()), id: \.offset) { _, finding in
+								FindingRow(finding: finding)
+							}
+						}.padding(.bottom, 8)
+					}
 					HStack { Mono("\(state.searchResults.count) results", size: 10, color: t.textFaint); Spacer() }
 						.padding(.bottom, 2)
 					LazyVStack(spacing: 1) {
@@ -128,5 +140,51 @@ struct SearchView: View {
 	private func rerun() {
 		debounce?.cancel()
 		debounce = Task { await state.runSearch() }
+	}
+}
+
+private struct FindingRow: View {
+	@EnvironmentObject var theme: ThemeManager
+	@EnvironmentObject var state: AppState
+	let finding: SearchFinding
+	@State private var failed = false
+	@State private var expanded = false
+
+	var body: some View {
+		let t = theme.tokens
+		DisclosureGroup(isExpanded: $expanded) {
+			VStack(alignment: .leading, spacing: 5) {
+				Text(finding.text).font(.system(size: 12)).foregroundColor(t.text)
+				ForEach(finding.citations) { source in
+					Button {
+						Task { await open(source.id) }
+					} label: {
+						Text("\(source.label) · \(source.id)").font(.caption.monospaced())
+							.lineLimit(1).truncationMode(.middle)
+					}
+					.buttonStyle(.plain).foregroundColor(t.accent)
+				}
+				if failed {
+					Text("Source unavailable. Search again to refresh.").font(.caption).foregroundColor(t.destructive)
+				}
+			}.frame(maxWidth: .infinity, alignment: .leading)
+		} label: {
+			VStack(alignment: .leading, spacing: 3) {
+				if finding.kind == "conflict" {
+					Text("Unresolved conflict").font(.caption.bold()).foregroundColor(t.destructive)
+				} else if finding.historical == true || !(finding.newerEvidence ?? []).isEmpty {
+					Text("Earlier account. Check later evidence.").font(.caption).foregroundColor(t.textDim)
+				}
+				Text(expanded ? finding.scope : finding.text).font(.system(size: 12)).foregroundColor(t.text).lineLimit(2)
+			}
+		}.padding(7).background(RoundedRectangle(cornerRadius: 7).fill(t.surface2))
+	}
+
+	@MainActor private func open(_ id: String) async {
+		failed = false
+		do {
+			let source = try await state.loadDetail(id)
+			DetailWindowManager.shared.open(source)
+		} catch { failed = true }
 	}
 }

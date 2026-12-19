@@ -42,7 +42,44 @@ struct EntityLite: Identifiable, Codable, Equatable, Hashable {
 	enum CodingKeys: String, CodingKey { case id, name, type, mentionCount = "mention_count" }
 }
 
-private struct MemoriesResponse: Decodable {
+struct SearchFinding: Decodable {
+	let text: String
+	let kind: String
+	let scope: String
+	let historical: Bool?
+	let sources: [String]?
+	let earlier: [String]?
+	let exceptions: [String]?
+	let contrary: [String]?
+	let newerEvidence: [String]?
+
+	enum CodingKeys: String, CodingKey {
+		case text, kind, scope, historical, sources, earlier, exceptions, contrary
+		case newerEvidence = "newer_evidence"
+	}
+
+	struct Citation: Identifiable {
+		let id: String
+		let label: String
+	}
+
+	var citations: [Citation] {
+		let groups = [("Later note", newerEvidence), ("Source", sources), ("Contrary", contrary),
+		              ("Exception", exceptions), ("Earlier", earlier)]
+		var seen = Set<String>()
+		var rows: [Citation] = []
+		for (label, ids) in groups {
+			for id in ids ?? [] where seen.insert(id).inserted {
+				rows.append(Citation(id: id, label: label))
+			}
+		}
+		return rows
+	}
+}
+
+struct MemoriesResponse: Decodable {
+	let caution: String?
+	let findings: [SearchFinding]?
 	let memories: [Memory]?
 	let entities: [EntityLite]?
 }
@@ -108,13 +145,13 @@ struct RillClient {
 		return try JSONDecoder().decode(MemoriesResponse.self, from: data).memories ?? []
 	}
 
-	func recall(_ query: String, kind: String? = nil, strategy: String = "auto", k: Int = 20) async throws -> (memories: [Memory], entities: [EntityLite]) {
+	func recall(_ query: String, kind: String? = nil, strategy: String = "auto", k: Int = 20) async throws -> (memories: [Memory], entities: [EntityLite], findings: [SearchFinding], caution: String?) {
 		var body: [String: Any] = ["query": query, "strategy": strategy, "k": k]
 		if let kind { body["kind"] = kind }
 		let data = try await request("POST", "/api/recall",
 			body: try JSONSerialization.data(withJSONObject: body))
 		let r = try JSONDecoder().decode(MemoriesResponse.self, from: data)
-		return (r.memories ?? [], r.entities ?? [])
+		return (r.memories ?? [], r.entities ?? [], r.findings ?? [], r.caution)
 	}
 
 	func memoryDetail(_ id: String) async throws -> Memory {

@@ -13,7 +13,7 @@ enum SidecarLog {
 		let line = "\(Date()) \(msg)\n"
 		guard let data = line.data(using: .utf8) else { return }
 		if !FileManager.default.fileExists(atPath: path) {
-			FileManager.default.createFile(atPath: path, contents: nil)
+			_ = FileManager.default.createFile(atPath: path, contents: nil)
 		}
 		if let fh = FileHandle(forWritingAtPath: path) {
 			fh.seekToEndOfFile(); fh.write(data); try? fh.close()
@@ -67,6 +67,8 @@ final class AppState: ObservableObject {
 	@Published var searchKind: String? = nil
 	@Published var strategy = "auto"
 	@Published var searchError: String?
+	@Published var searchCaution: String?
+	@Published var searchFindings: [SearchFinding] = []
 	private var searchRevision = 0
 	@Published var searchResults: [Memory] = []
 	@Published var searchEntities: [EntityLite] = []
@@ -205,6 +207,7 @@ final class AppState: ObservableObject {
 		do {
 			let project = defaultProject.trimmingCharacters(in: .whitespacesAndNewlines)
 			let res = try await client.remember(text, project: project)
+			invalidateFindings()
 			if draftText == text { draftText = "" }
 			await refresh()
 			freshID = res.memory_id
@@ -225,11 +228,22 @@ final class AppState: ObservableObject {
 			if let known = memory(byID: row.id), known.pinned != nil { current = known }
 			else { current = try await client.memoryDetail(row.id) }
 			apply(try await client.setPinned(row.id, current.pinned != true))
+			invalidateFindings()
 		} catch { errorMessage = error.localizedDescription }
+	}
+
+	// A review can depend on uncited notes. Any local mutation can
+	// invalidate a result, including one still in flight.
+	private func invalidateFindings() {
+		searchRevision += 1
+		searching = false
+		searchFindings = []
+		searchCaution = nil
 	}
 
 	func forget(_ m: Memory) {
 		guard pendingDeletes.insert(m.id).inserted else { return }
+		invalidateFindings()
 		undoTask?.cancel()
 		if let prior = undo { Task { await commitForget(prior) } }
 		let entry = UndoEntry(memory: m, index: memories.firstIndex { $0.id == m.id },
@@ -275,6 +289,8 @@ final class AppState: ObservableObject {
 		let revision = searchRevision
 		let q = searchQuery
 		searchError = nil
+		searchCaution = nil
+		searchFindings = []
 		searchResults = []
 		searchEntities = []
 		searching = !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -285,6 +301,8 @@ final class AppState: ObservableObject {
 			guard revision == searchRevision, q == searchQuery, !Task.isCancelled else { return }
 			searchResults = r.memories.filter { !pendingDeletes.contains($0.id) }
 			searchEntities = r.entities
+			searchCaution = r.caution
+			if pendingDeletes.isEmpty { searchFindings = r.findings }
 		} catch {
 			if revision == searchRevision && !Task.isCancelled { searchError = error.localizedDescription }
 		}
@@ -302,6 +320,7 @@ final class AppState: ObservableObject {
 
 	func saveEdit(_ id: String, text: String) async throws -> Memory {
 		let row = try await client.editMemory(id, memory: text)
+		invalidateFindings()
 		apply(row)
 		return row
 	}

@@ -3,6 +3,8 @@
   import { api } from '#lib/api.js';
   import { prefs } from '#lib/prefs.js';
   import PageHeader from '#lib/PageHeader.svelte';
+  import { memoryHref } from '#lib/memory.js';
+  import Findings from '#lib/components/Findings.svelte';
   import Star from '@lucide/svelte/icons/star';
 
   import { KINDS } from '#lib/colors.js';
@@ -58,11 +60,6 @@
     return () => window.removeEventListener('project-changed', handler);
   });
 
-  function shortID(id) {
-    if (!id) return '';
-    return id.replace(/^memory:`?/, '').replace(/`?$/, '');
-  }
-
   function entityHref(e) {
     let slug = e.id;
     const colon = slug.indexOf(':');
@@ -70,9 +67,6 @@
     return `/entities/${encodeURIComponent(e.type)}/${encodeURIComponent(slug)}`;
   }
 
-  function memoryHref(id) {
-    return `/memories/${encodeURIComponent(shortID(id))}`;
-  }
 </script>
 
 <svelte:head>
@@ -114,7 +108,9 @@
     </button>
   </form>
 
-  {#if error}
+  {#if loading}
+    <div class="state loading" role="status">Searching memories…</div>
+  {:else if error}
     <div class="state error">
       <h2>Search failed</h2>
       <p>{error}</p>
@@ -124,12 +120,21 @@
       <p>Use Automatic for questions. Exact phrase finds the same wording, ignoring case. Keywords searches the stored text.</p>
       <p class="muted-small">Recall returns memories <em>plus</em> the entities they mention, so you can hop into related cards.</p>
     </div>
-  {:else if (!result.memories || result.memories.length === 0) && (!result.entities || result.entities.length === 0)}
+  {:else if (!result.memories || result.memories.length === 0) && (!result.entities || result.entities.length === 0) && !result.findings?.length}
     <div class="state empty">
       <h2>No hits for "{lastQuery}"</h2>
       <p>Try a broader query, or clear the filters above.</p>
     </div>
   {:else}
+    {#if result.caution}
+      <p class="caution" role="status">{result.caution}</p>
+    {/if}
+    {#if result.findings?.length}
+      <section aria-label="Interpretations">
+        <h2>Interpretations <span class="count">({result.findings.length})</span></h2>
+        <Findings rows={result.findings} />
+      </section>
+    {/if}
     {#if result.memories?.length}
       <section>
         <h2>Memories <span class="count">({result.memories.length})</span></h2>
@@ -175,6 +180,7 @@
 </div>
 
 <style>
+  .caution { color: var(--text-dim); line-height: 1.5; margin-block: .8rem; }
   .page { padding: 1rem 1.5rem; max-width: 1100px; }
   .muted-small { color: var(--text-faint); font-size: 0.75rem; font-family: var(--font-mono); }
 

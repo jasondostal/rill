@@ -154,7 +154,25 @@ def check(launch, client, options):
         final = json.loads(cli("memory", saved, "--json"))
         assert not final["pinned"] and not final["open"] and final["outcome"] == "Done"
         cli("forget", saved)
-        print("CLI passed. Capture, headers, read, pin, scope, follow-up, correction and forget.")
+        status = json.loads(cli("dream", "status", "--json"))
+        assert status["state"] == "manual" and request("/api/dreams/status")["manage"]
+        assert json.loads(cli("dream", "reviews")) == {"reviews": []}
+        reject("/api/dreams/not-a-review/visibility", {"hidden": True})
+        reject("/api/dreams/not-a-review/visibility", {})
+        profile = mcp("remember", memory="Rowan manages the gallery.")["memory_id"]
+        packet = json.loads(cli("dream", "prepare", "--source", profile))
+        assert len(packet["notes"]) == 1 and packet["notes"][0]["id"] == profile
+        draft = {"model": "offline fixture", "findings": [
+            {"section": "identity", "kind": "report", "scope": "role",
+             "text": "Rowan runs the gallery.", "sources": [profile]}]}
+        cli("dream", "submit", packet["id"], data=json.dumps(draft))
+        assert "Rowan runs" not in cli("orient")
+        cli("dream", "publish", packet["id"])
+        assert "Rowan runs the gallery." in mcp("orient")["rendered"]
+        cli("edit-memory", profile, "--memory", "Rowan has retired.")
+        assert "Rowan runs" not in cli("orient")
+        cli("forget", profile)
+        print("CLI passed. Capture, headers, read, pin, scope, follow-up, correction, reviewed profile, status and forget.")
         response = request("/api/recall", {"query": "fixture lantern", "explain": True})
         trace = response["trace"]
         if options.keyword:
@@ -163,6 +181,11 @@ def check(launch, client, options):
             assert trace["unavailable"] == ["semantic"], trace
         else:
             assert trace["candidates"]["local"] > 0 and not trace.get("unavailable"), trace
+            assert not response.get("caution")
+            unknown = "Did Pine Automata approve the fixture lantern?"
+            nearby = mcp("recall", query=unknown)
+            assert nearby.get("caution") and nearby["memories"], nearby
+            assert "Weak matches" in cli("recall", unknown)
         assert response["memories"][0]["memory"] == raw and "summary" not in response["memories"][0]
         if options.swift:
             swift = docker("run", "-i", "--rm", "--network", "host", "--user", "1000:1000",

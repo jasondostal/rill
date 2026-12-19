@@ -44,7 +44,16 @@ func dreamCmd() *cobra.Command {
 	root := &cobra.Command{Use: "dream", Short: "Prepare evidence, review a draft or publish a briefing"}
 	var project string
 	root.PersistentFlags().StringVar(&project, "project", "", "Focus on one project (default: unscoped notes)")
-	root.AddCommand(replayCmd(&project), inspectDreamCmd())
+	root.AddCommand(replayCmd(&project), inspectDreamCmd(), dreamStatusCmd(), reviewListCmd(&project), reviewVisibilityCmd("hide", true), reviewVisibilityCmd("restore", false))
+	root.AddCommand(&cobra.Command{
+		Use: "retry", Short: "Retry malformed automatic reviews within the spending limit (admin)", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var response json.RawMessage
+			if err := newRESTClient().post(cmd.Context(), "/api/dreams/retry", struct{}{}, &response); err != nil {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), response)
+		}})
 	var sources []string
 	prepare := &cobra.Command{
 		Use: "prepare", Short: "Snapshot evidence for an offline agent", Args: cobra.NoArgs,
@@ -317,4 +326,62 @@ func replayCmd(project *string) *cobra.Command {
 	cmd.Flags().BoolVar(&evidence, "evidence", false, "Show the checked draft alongside the historical note revisions")
 	cmd.MarkFlagsMutuallyExclusive("manifest-only", "check")
 	return cmd
+}
+
+func dreamStatusCmd() *cobra.Command {
+	var asJSON bool
+	command := &cobra.Command{Use: "status", Short: "Check background review coverage, failures and spending", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var d memory.DreamStatus
+			if err := newRESTClient().get(cmd.Context(), "/api/dreams/status", &d); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return writeJSON(out, d)
+			}
+			fmt.Fprint(out, "Background review ", d.State)
+			if d.Issue != "" {
+				fmt.Fprintf(out, " (%s)", d.Issue)
+			}
+			fmt.Fprintln(out)
+			if d.Checked.IsZero() || d.DailyCents == 0 {
+				return nil
+			}
+			fmt.Fprintf(out, "%d reviewed, %d pending, %d local only\n%d findings, %d unresolved conflicts, %d rejected, %d withdrawn reviews\n", d.Reviewed, d.Pending, d.Local, d.Facts, d.Conflicts, d.Rejected, d.Withheld)
+			fmt.Fprintf(out, "%s UTC  $%.6f of $%.2f reserved or used today\n", d.Spend.Day, float64(d.Spend.Used)/1e6, float64(d.DailyCents)/100)
+			fmt.Fprintln(out, "Checked", d.Checked.Format(time.RFC3339))
+			if d.Deferred > 0 {
+				fmt.Fprintln(out, "Deferred reviews", d.Deferred)
+			}
+			if d.RetryAt != nil {
+				fmt.Fprintln(out, "Next retry after", d.RetryAt.Format(time.RFC3339))
+			}
+			if d.Latest != nil {
+				fmt.Fprintln(out, "Latest publication", d.Latest.Format(time.RFC3339))
+			}
+			return nil
+		}}
+	command.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
+	return command
+}
+func reviewListCmd(project *string) *cobra.Command {
+	return &cobra.Command{Use: "reviews", Short: "List automatic findings, evidence and withdrawn review IDs as JSON (admin)", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var reviews json.RawMessage
+			if err := newRESTClient().get(cmd.Context(), "/api/dreams/reviews?project="+url.QueryEscape(*project), &reviews); err != nil {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), reviews)
+		}}
+}
+func reviewVisibilityCmd(action string, hidden bool) *cobra.Command {
+	return &cobra.Command{Use: action + " <review-id>", Short: "Change visibility of an automatic review, preserving its sources (admin)", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var result json.RawMessage
+			if err := newRESTClient().post(cmd.Context(), dreamPath(args[0])+"/visibility", map[string]bool{"hidden": hidden}, &result); err != nil {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), result)
+		}}
 }

@@ -5,6 +5,7 @@
   import { toast } from 'svelte-sonner';
   import PageHeader from '#lib/PageHeader.svelte';
   import Copy from '@lucide/svelte/icons/copy';
+  import ReviewStatus from '#lib/components/ReviewStatus.svelte';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
 
   let project = $state(prefs.projects?.[0] || '');
@@ -79,6 +80,8 @@
       <RotateCw size={15} /> {task.trim() ? 'Find context' : 'Refresh'}
     </button>
   </form>
+
+  <ReviewStatus {project} refresh={result?.rendered_at} onChange={load} />
 
   {#if loading}
     <div class="state loading">

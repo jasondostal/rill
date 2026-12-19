@@ -16,6 +16,12 @@ import Foundation
         let existing = try JSONDecoder().decode(Memory.self, from: Data(
             #"{"id":"memory:a","summary":"Historical","details":"Detail","kind":"fact"}"#.utf8))
         precondition(existing.text == "Historical" && !existing.canEdit)
+        let review = try JSONDecoder().decode(MemoriesResponse.self, from: Data(
+            #"{"findings":[{"kind":"conflict","text":"Two quantities disagree.","scope":"order","sources":["memory:a"],"contrary":["memory:b"]}]}"#.utf8))
+        precondition(review.findings?.first?.citations.map(\.label) == ["Source", "Contrary"])
+        let weak = try JSONDecoder().decode(MemoriesResponse.self, from: Data(
+            #"{"caution":"Check the originals.","memories":[]}"#.utf8))
+        precondition(weak.caution == "Check the originals." && weak.findings == nil)
         let search = try await api.recall("Fixture lantern")
         precondition(search.memories.contains { $0.id == raw.id && $0.memory == raw.memory })
         let empty = try await api.recall("Fixture lantern", kind: "identity")
