@@ -25,7 +25,7 @@ func TestLocalHelper(t *testing.T) {
 	input := bufio.NewScanner(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)
 	var view uint64
-	var active [2]uint64
+	var active [localViewCount]uint64
 	for input.Scan() {
 		var req localMessage
 		if err := json.Unmarshal(input.Bytes(), &req); err != nil {
@@ -366,6 +366,9 @@ func TestLocalAlternatingViews(t *testing.T) {
 		if strings.Contains(string(body), "due_at") {
 			key = "due"
 		}
+		if strings.Contains(string(body), "project = ") {
+			key = "project_" + key
+		}
 		rows := []MemoryHit{{ID: "memory:" + key, Memory: key, CreatedAt: "2026-01-01T00:00:00Z"}}
 		_ = json.NewEncoder(w).Encode([]any{map[string]any{"status": "OK", "result": rows}})
 	}))
@@ -373,20 +376,30 @@ func TestLocalAlternatingViews(t *testing.T) {
 	store := NewFreeform(NewClient(Config{URL: server.URL}), nil)
 	p := fakeLocal(t)
 	for range 3 {
-		for _, mode := range []string{"recall", "orient"} {
+		for _, test := range []struct {
+			mode    string
+			project bool
+		}{{"recall", false}, {"orient", false}, {"recall", true}, {"orient", true}} {
 			where, want := "is_active = true", "public"
-			if mode == "orient" {
+			if test.mode == "orient" {
 				where += " AND due_at IS NONE"
 				want = "due"
 			}
-			result := store.localSearch(t.Context(), p, localJob{ctx: t.Context(), where: where, msg: localMessage{Mode: mode, Query: "item", K: 5}})
+			if test.project {
+				where += " AND project = 'red'"
+				want = "project_" + want
+			}
+			result := store.localSearch(t.Context(), p, localJob{
+				ctx: t.Context(), where: where,
+				msg: localMessage{Mode: test.mode, Query: "item", Scoped: test.project, K: 5},
+			})
 			if result.err != nil || len(result.hits) != 1 || result.hits[0].Memory != want {
-				t.Fatalf("wrong %s view: %+v", mode, result)
+				t.Fatalf("wrong %s view: %+v", want, result)
 			}
 		}
 	}
-	if p.view != 2 {
-		t.Fatalf("wanted 2 loads, got %d", p.view)
+	if p.view != 4 {
+		t.Fatalf("wanted 4 loads, got %d", p.view)
 	}
 	p.close()
 	for _, i := range p.indexes {

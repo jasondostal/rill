@@ -20,13 +20,17 @@ const (
 	taskPreviewChars  = 600
 )
 
+func (s *Store) taskWhere(project string, at time.Time) string {
+	return RecallQuery{Project: project, filter: s.filter}.where("") + " AND kind != 'rule' AND " + currentAt(at)
+}
+
 // Only local operations, even if explicit recall has a remote embedder.
 // A task is an explicit search (all projects unless the caller scopes it).
 // Hide snoozed and expired records before ranking. The second result
 // distinguishes a shared name with no support for the topic from an
 // ordinary empty search that might still have a reviewed answer.
 func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b *strings.Builder) ([]MemoryHit, bool, error) {
-	where := RecallQuery{Project: q.Project, filter: s.filter}.where("") + " AND kind != 'rule' AND " + currentAt(at)
+	where := s.taskWhere(q.Project, at)
 	b.WriteString("## Task evidence\n")
 	linked, linkErr := s.namedMentions(ctx, q.Task, where)
 	if linkErr != nil {

@@ -22,10 +22,10 @@ from .search import TASK_CHARS
 class Worker:
     def __init__(self, model):
         self.model = model
-        # One current view per purpose. Only the server selects the slot,
-        # after checking every record's eligibility and revision.
-        self.indexes = [None, None]
-        self.views = [None, None]
+        # General recall and task context each have one additional slot
+        # for filtered reads. Only the server chooses the visible rows.
+        self.indexes = [None] * 4
+        self.views = [None] * len(self.indexes)
         self.vectors = sqlite3.connect(":memory:")
 
     def close(self):
@@ -44,7 +44,7 @@ class Worker:
             encode(self.model, [note.body, note.lead], self.vectors)
             return reply
         slot = req.get("slot", 0)
-        if slot not in (0, 1):
+        if not isinstance(slot, int) or not 0 <= slot < len(self.indexes):
             raise ValueError("invalid slot")
         index = self.indexes[slot]
         if mode == "load":

@@ -73,7 +73,8 @@ func (s *Store) StartLocalRecall(parent context.Context) func() {
 		child := &rankProcess{command: localCommand(dir)}
 		defer child.close()
 		load := localJob{ctx: ctx, where: RecallQuery{filter: s.filter}.where("")}
-		if s.localSearch(ctx, child, load).err != nil {
+		tasks := localJob{ctx: ctx, where: s.taskWhere("", now()), msg: localMessage{Slot: allTasks}}
+		if s.localSearch(ctx, child, load).err != nil || s.localSearch(ctx, child, tasks).err != nil {
 			rilllog.Logger().Warn("local recall could not warm, keyword search available")
 		} else {
 			rilllog.Logger().Info("local recall ready")
@@ -213,7 +214,15 @@ func (s *Store) localSearch(root context.Context, p *rankProcess, job localJob) 
 		return failure
 	}
 	if job.msg.Mode == "orient" {
-		job.msg.Slot = 1
+		job.msg.Slot = allTasks
+		if job.msg.Scoped {
+			job.msg.Slot = projectTasks
+		}
+	} else if job.msg.Mode == "recall" {
+		job.msg.Slot = allRecall
+		if job.where != (RecallQuery{filter: s.filter}).where("") {
+			job.msg.Slot = filteredRecall
+		}
 	}
 	index := &p.indexes[job.msg.Slot]
 	rows, err := s.localView(root, p, job)

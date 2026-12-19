@@ -63,9 +63,18 @@ type localReply struct {
 
 var errWorker = errors.New("local ranking unavailable")
 
-// Task briefings omit rules, snoozed and expired rows. Keep that view and
-// deliberate recall separate so alternating between them doesn't rebuild
-// both indexes on every request. The ordinal is private to the pipe.
+// Task briefings omit rules, snoozed and expired rows. Preserve the two
+// general views when a client switches to a project or applies filters.
+// Bounded independently of the number of projects. Ordinals are private
+// to the pipe and the search still checks the entire visible revision list.
+const (
+	allRecall = iota
+	allTasks
+	filteredRecall
+	projectTasks
+	localViewCount
+)
+
 type localIndex struct {
 	id       uint64
 	versions []localRevision
@@ -79,7 +88,7 @@ type rankProcess struct {
 	input   io.WriteCloser
 	output  *bufio.Reader
 	seq     uint64
-	indexes [2]localIndex
+	indexes [localViewCount]localIndex
 	retry   time.Time
 }
 
@@ -114,7 +123,7 @@ func (p *rankProcess) close() {
 	_ = p.cmd.Process.Kill()
 	_ = p.cmd.Wait()
 	p.cmd = nil
-	p.indexes = [2]localIndex{}
+	p.indexes = [localViewCount]localIndex{}
 }
 
 // This command has no access to the set of searchable positions. Only a

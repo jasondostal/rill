@@ -71,8 +71,17 @@ class WorkerTest(unittest.TestCase):
             self.worker.handle(request | dict(view=1))
         with self.assertRaises(ValueError):
             self.worker.handle(request | dict(slot=-1))
+        with self.assertRaises(ValueError):
+            self.worker.handle(request | dict(slot=4))
+        self.load("Pine orchard", view=3, slot=2)
+        self.load("Only lake maps", view=4, slot=3)
+        self.assertEqual(self.worker.handle(request | dict(view=4, slot=3))["hits"], [])
+        self.assertEqual(self.worker.handle(request | dict(view=3, slot=2))["hits"], [1])
+        self.assertEqual(self.worker.handle(request)["hits"], [])
+        with self.assertRaises(ValueError):
+            self.worker.handle(request | dict(view=3, slot=3))
         self.assertEqual(self.worker.handle(request | dict(view=1, slot=0))["hits"], [1])
-        self.load("Mountain trail", view=3, slot=1)
+        self.load("Mountain trail", view=5, slot=1)
         with self.assertRaises(ValueError):
             self.worker.handle(request)
         self.assertEqual(self.worker.handle(request | dict(view=1, slot=0))["hits"], [1])
