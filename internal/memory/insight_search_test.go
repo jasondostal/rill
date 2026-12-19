@@ -200,6 +200,36 @@ func TestSupportDoesNotGrantPermission(t *testing.T) {
 	}
 }
 
+func TestConditionNeedsEvidenceFromOneOriginal(t *testing.T) {
+	makeItem := func(id, text string, extra ...dream.Quote) insight {
+		return convertFact(dream.Page{Project: "park"}, dream.Fact{
+			Subject: "Trail", Predicate: "has", Object: "a route map", Scope: "trail map", Text: text,
+			Quotes: append([]dream.Quote{{ID: id, Role: "support", Text: text}}, extra...),
+		})
+	}
+	normal := makeItem("a", "The trail map shows the route through the valley.")
+	replacement := makeItem("d", "The trail map shows an alternate route to the ridge.",
+		dream.Quote{ID: "d", Role: "support", Text: "Follow the ridge in longer delays."})
+	hits := []MemoryHit{
+		{ID: "a", Memory: normal.Text}, {ID: "b"}, {ID: "c"},
+		{ID: "d", Memory: replacement.Text + " Follow the ridge in longer delays."},
+	}
+	task := "What if the trail route takes longer? Which map should I show?"
+	rows := relevantInsights(task, []insight{normal, replacement}, hits, 2)
+	if len(rows) != 1 || rows[0].Text != replacement.Text {
+		t.Fatalf("a map without the condition displaced the alternate route: %+v", rows)
+	}
+	terms := insightTerms("trail route takes longer")
+	primary := map[string]bool{"a": true, "b": true}
+	mixed := makeItem("a", normal.Text,
+		dream.Quote{ID: "b", Role: "support", Text: "Follow the ridge in longer delays."},
+		dream.Quote{ID: "a", Role: "contrary", Text: "No longer possible."},
+		dream.Quote{ID: "c", Role: "support", Text: "The trail route takes longer."})
+	if score := mixed.conditionMatch(terms, primary); score != 2 {
+		t.Errorf("pooled separate, contrary or unshown evidence, got %d words", score)
+	}
+}
+
 func TestEarlierEventReportCanOutrankUnrelatedCurrentStatus(t *testing.T) {
 	claim := func(id, text, object string) insight {
 		return convertFact(dream.Page{Project: "gallery"}, dream.Fact{Scope: "Gallery", Subject: "Gallery", Object: object, Text: text,

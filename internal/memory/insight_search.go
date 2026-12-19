@@ -237,6 +237,34 @@ func (v insight) directSupport(hits []MemoryHit) int {
 	return n
 }
 
+var conditionClause = regexp.MustCompile(`(?i)\b(?:if|unless|whenever|when)\s+([^?.,!;]+)`)
+
+// In "what if ...?" the condition can be the only difference between
+// two decisions. Count words in supporting excerpts from one original.
+// Never join fragments across records or borrow the rest of a long note.
+func (v insight) conditionMatch(words, primary map[string]bool) int {
+	if len(words) < 2 {
+		return 0
+	}
+	matches := map[string]map[string]bool{}
+	best := 0
+	for _, q := range v.Quotes {
+		if q.Role != "support" || !primary[q.ID] {
+			continue
+		}
+		if matches[q.ID] == nil {
+			matches[q.ID] = map[string]bool{}
+		}
+		for w := range insightTerms(q.Text) {
+			if words[w] && len(w) > 2 && !isAllDigits(w) {
+				matches[q.ID][w] = true
+			}
+		}
+		best = max(best, len(matches[q.ID]))
+	}
+	return best
+}
+
 func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int) []insight {
 	if len(rows) == 0 || limit <= 0 {
 		return nil
@@ -267,8 +295,9 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 		}
 	}
 	type candidate struct {
-		i     int
-		score float64
+		i        int
+		score    float64
+		coverage int
 	}
 	var ranked []candidate
 	var latest time.Time
@@ -306,7 +335,7 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 			if r.EvidenceThrough.After(latest) {
 				latest = r.EvidenceThrough
 			}
-			ranked = append(ranked, candidate{i, score})
+			ranked = append(ranked, candidate{i: i, score: score})
 		}
 	}
 	history := pastQuestion.MatchString(query)
@@ -329,13 +358,25 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 		return explicitAuthority.MatchString(rows[c.i].Text)
 	})
 	useSupport := !choice && released.IsZero() && !authorityEvidence && !disputed
+	bestCoverage := 0
+	if clause := conditionClause.FindStringSubmatch(query); useSupport && !current && clause != nil {
+		condition := insightTerms(clause[1])
+		for i, c := range ranked {
+			ranked[i].coverage = rows[c.i].conditionMatch(condition, primary)
+			bestCoverage = max(bestCoverage, ranked[i].coverage)
+		}
+	}
 	// A past event can be relevant even if a newer status replaced it.
 	// Keep the current state first on a request about permission or a decision.
 	preferCurrent := !history && (current || !earlierPeriod.MatchString(query))
 	for i, c := range ranked {
 		r := rows[c.i]
-		if useSupport {
-			ranked[i].score *= 1 + float64(r.directSupport(leading))
+		if useSupport && (bestCoverage < 2 || c.coverage == bestCoverage) {
+			support := r.directSupport(leading)
+			if bestCoverage >= 2 {
+				support = max(1, support)
+			}
+			ranked[i].score *= 1 + float64(support)
 		}
 		if preferCurrent && r.Historical {
 			ranked[i].score *= 0.6
