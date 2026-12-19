@@ -11,9 +11,11 @@
 
 <ul class="findings">
   {#each rows as finding}
+    {@const newer = finding.possible_update || finding.direct_match || finding.newer_evidence?.[0]}
     <li class:conflict={finding.kind === 'conflict'}>
       <div class="summary">
         {#if finding.kind === 'conflict'}<strong>Unresolved conflict</strong>
+        {:else if newer}<strong>Newer evidence available</strong>
         {:else if finding.historical}<strong>Earlier account</strong>
         {:else if finding.kind !== 'report'}<strong>{finding.kind}</strong>{/if}
         <span>{finding.section.replaceAll('_', ' ')}</span>
@@ -23,8 +25,8 @@
         {/if}
       </div>
       <p>{finding.text}</p>
-      {#if finding.possible_update || finding.direct_match}
-        <a href={memoryHref(finding.possible_update || finding.direct_match)}>Compare with the newer note</a>
+      {#if newer}
+        <a href={memoryHref(newer)}>Compare with the newer note</a>
       {/if}
       <details>
         <summary>Evidence ({references(finding).length})</summary>

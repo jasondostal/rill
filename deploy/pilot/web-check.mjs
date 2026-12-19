@@ -143,6 +143,15 @@ try {
   assert.equal(await page.locator('.citation a').last().getAttribute('href'), '/memories/second')
   await visible('.relation', 'Museum')
   await page.route(host + '/api/recall', route => route.fulfill({ json: {
+    findings: [{ section: 'state', kind: 'report', text: 'Museum hours were shortened.',
+      sources: ['memory:first'], newer_evidence: ['memory:second', 'memory:third'], possible_update: 'memory:third' }],
+    memories: [], entities: []
+  } }))
+  await page.locator('input.query').fill('museum opening time')
+  await button('Search').click()
+  await visible('.findings .summary', 'Newer evidence available')
+  assert.equal(await page.getByText('Compare with the newer note').getAttribute('href'), '/memories/third')
+  await page.route(host + '/api/recall', route => route.fulfill({ json: {
     caution: 'Weak matches. Check the originals.',
     memories: [{ id: 'memory:second', kind: 'note', memory: 'Open at seven.' }]
   } }))

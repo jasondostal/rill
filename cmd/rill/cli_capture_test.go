@@ -50,3 +50,27 @@ func TestRememberWire(t *testing.T) {
 		}
 	}
 }
+
+func TestRecallMarksEarlierAccountsBeforeDisplayingThem(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"findings":[
+			{"kind":"report","text":"Museum hours were shortened.","sources":["memory:first"],
+			 "newer_evidence":["memory:second"],"possible_update":"memory:second"}
+		]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("RILL_TOKEN", "fixture")
+	t.Setenv("RILL_HOST", srv.URL)
+	cmd := BuildCommands()
+	cmd.SetArgs([]string{"recall", "museum hours"})
+	var out strings.Builder
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	warning, older := strings.Index(s, "Check later evidence"), strings.Index(s, "Museum hours were shortened.")
+	if warning < 0 || warning >= older || !strings.Contains(s, "memory:second") {
+		t.Fatalf("missing earlier account warning or link: %s", s)
+	}
+}

@@ -257,7 +257,7 @@ func memRecallCmd() *cobra.Command {
 				}
 			}
 			for _, f := range res.Findings {
-				if f.Historical {
+				if f.Historical || len(f.NewerEvidence) > 0 {
 					fmt.Fprintln(cmd.OutOrStdout(), "Earlier account. Check later evidence before acting.")
 				}
 				if flagExplain && f.Relation != nil {
