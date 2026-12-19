@@ -30,7 +30,7 @@ def pair(index, task, refs, *, compact=False):
         text = pack(
             index, list(lexical(index.db, task)), {}, limit, budget, briefing=True
         )
-    hits, _, _ = rank_sources(index, (), task, "orient", False, "nearby", budget, limit)
+    hits, _, _, _ = rank_sources(index, (), task, "orient", False, "nearby", budget, limit)
     methods = [("text", text), ("orient", hits)]
     secrets.SystemRandom().shuffle(methods)
     packets = {}

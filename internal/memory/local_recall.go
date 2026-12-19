@@ -49,6 +49,7 @@ type localJob struct {
 
 type localResult struct {
 	weak         bool
+	topicOnly    bool
 	hits         []MemoryHit
 	unfamiliar   bool
 	naming       string
@@ -237,7 +238,7 @@ func (s *Store) localSearch(root context.Context, p *rankProcess, job localJob) 
 	if err != nil {
 		return failure
 	}
-	result := localResult{unfamiliar: reply.Unfamiliar, weak: reply.Weak}
+	result := localResult{unfamiliar: reply.Unfamiliar, weak: reply.Weak, topicOnly: reply.TopicOnly}
 	if len(reply.Hits) == 0 {
 		return result
 	}

@@ -30,9 +30,10 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 	// Task search uses an independent, filtered query. Fetch it alongside
 	// the normal briefing so a local model never serializes unrelated reads.
 	type taskResult struct {
-		text string
-		hits []MemoryHit
-		err  error
+		topicOnly bool
+		text      string
+		hits      []MemoryHit
+		err       error
 	}
 	var task chan taskResult
 	if q.Task != "" {
@@ -42,8 +43,8 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		task = make(chan taskResult, 1)
 		go func() {
 			var text strings.Builder
-			hits, err := s.taskEvidence(ctx, q, at, &text)
-			task <- taskResult{text: text.String(), hits: hits, err: err}
+			hits, topicOnly, err := s.taskEvidence(ctx, q, at, &text)
+			task <- taskResult{text: text.String(), hits: hits, topicOnly: topicOnly, err: err}
 		}()
 	}
 	evidence, err := s.publishedEvidence(ctx, q.Project, "")
@@ -137,7 +138,11 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		evidence = evidence.forTask(q.Task, result.hits)
 		taskText = result.text
 		anchors = result.hits
-		chosen = relevantInsights(q.Task, auto, result.hits, 3)
+		// An ordinary miss can still have a reviewed answer. Do not let
+		// a shared project name bring an explicitly rejected topic back.
+		if !result.topicOnly {
+			chosen = relevantInsights(q.Task, auto, result.hits, 3)
+		}
 	} else {
 		chosen = startInsights(auto, q.Project, at)
 	}

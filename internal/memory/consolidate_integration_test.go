@@ -119,6 +119,17 @@ func TestAutomaticReconciliation(t *testing.T) {
 			t.Fatalf("task leak or missing change: %+v %v", brief, err)
 		}
 	}
+	// Even without a local model, the project and newsletter alone
+	// cannot supply the missing decision about an auction.
+	missing := "What date was set for the Studio newsletter auction?"
+	leads, err := s.Recall(ctx, RecallQuery{Query: missing, Project: "studio"})
+	if err != nil || leads.Caution == "" || len(leads.Memories) == 0 || len(leads.Findings) != 0 {
+		t.Fatalf("weak lead presented as a conclusion: %v %+v", err, leads)
+	}
+	brief, err := s.Orient(ctx, OrientQuery{Task: missing, Project: "studio"})
+	if err != nil || strings.Contains(brief.Rendered, next.MemoryID) || strings.Contains(brief.Rendered, "newsletter now") {
+		t.Fatalf("unrelated interpretation in briefing: %v %+v", err, brief)
+	}
 	id := got.Findings[0].RunID
 	for _, hidden := range []bool{true, false} {
 		if err = s.SetReviewHidden(ctx, id, hidden); err != nil {

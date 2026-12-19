@@ -5,12 +5,12 @@ from typing import Any, Literal
 
 from .passages import connections
 from .search import TASK_CHARS, TASK_HITS, literal_matches, scored_recall
-from .support import missing_destination, suppress_brief, unmatched, unseen_names
+from .support import missing_destination, suppress_brief, topic_only, unmatched, unseen_names
 from .work import brief, sufficient, weak_question
 
 
 def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
-    """The last result flags weak evidence. Only automatic briefing abstains."""
+    """Return leads, unfamiliar names, weak evidence and a subject-only match."""
     names = unseen_names(task, idx.vocabulary)
     suppress = bool(
         names and mode == "orient" and not scoped and suppress_brief(idx, task, names)
@@ -49,11 +49,13 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
             )
     else:
         raise ValueError("unknown mode")
-    if hits and (mode == "orient" or strategy == "dated") and missing_destination(idx, task, hits):
+    checked = bool(hits) and (mode == "orient" or strategy == "dated")
+    only = checked and topic_only(idx, task, hits, scoped)
+    if only or (checked and missing_destination(idx, task, hits)):
         suppress = True
         if mode == "orient":
             hits = []
-    return hits, names, suppress
+    return hits, names, suppress, only
 
 
 def search(
@@ -80,7 +82,7 @@ def search(
         text_only = mode == "recall" and strategy in {"text", "detail"}
         idx, links = ws.view(project, before, text_only)
         notes = idx.notes
-        hits, names, suppress = rank_sources(
+        hits, names, suppress, _ = rank_sources(
             idx, links, task, mode, project is not None, strategy, budget, k
         )
     sources = []

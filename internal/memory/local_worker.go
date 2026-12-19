@@ -51,6 +51,7 @@ type localMessage struct {
 
 type localReply struct {
 	Weak         bool   `json:"weak,omitempty"`
+	TopicOnly    bool   `json:"topic_only,omitempty"`
 	Seq          uint64 `json:"seq"`
 	View         uint64 `json:"view"`
 	Hits         []int  `json:"hits"`
@@ -158,6 +159,9 @@ func (p *rankProcess) exchange(ctx context.Context, m localMessage, n int) (loca
 
 func (r localReply) valid(m localMessage, count int) bool {
 	if r.Seq != m.Seq || r.View != m.View || r.Hits == nil || len(r.Hits) > m.K {
+		return false
+	}
+	if r.TopicOnly && !(m.Mode == "orient" && len(r.Hits) == 0 || m.Mode == "recall" && r.Weak) {
 		return false
 	}
 	seen := make(map[int]bool, len(r.Hits))

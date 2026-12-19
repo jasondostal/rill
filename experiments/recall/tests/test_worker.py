@@ -107,3 +107,45 @@ class WorkerTest(unittest.TestCase):
         self.assertFalse(self.worker.handle(req | dict(view=2, query="Pine"))["hits"])
         with self.assertRaises(ValueError):
             self.worker.handle(req | dict(view=2, query=" "))
+
+    def test_a_subject_alone_cannot_answer_a_question(self):
+        texts = [
+            "Pine opened an exhibit of old maps.",
+            "Pine picked the date of the exhibit.",
+            "Pine displays watercolor paintings.",
+        ]
+        rows = [
+            dict(body=s, project="pine", recorded=f"2020-05-{i+1:02}T00:00:00Z")
+            for i, s in enumerate(texts)
+        ]
+        self.worker.handle(dict(mode="load", rows=rows, seq=1, view=1))
+        req = dict(
+            mode="orient", view=1, seq=2, query="When is the Pine costume parade?", k=5
+        )
+        for scoped in (False, True):
+            brief = self.worker.handle(req | dict(scoped=scoped))
+            self.assertEqual(brief["hits"], [])
+            self.assertTrue(brief["topic_only"])
+            search = self.worker.handle(req | dict(mode="recall", scoped=scoped))
+            self.assertTrue(search["hits"])
+            self.assertTrue(search["weak"])
+            self.assertTrue(search["topic_only"])
+        answer = self.worker.handle(req | dict(query="Did Pine exhibit old maps?"))
+        self.assertTrue(answer["hits"])
+        self.assertNotIn("topic_only", answer)
+        self.assertTrue(self.worker.handle(req | dict(query="What is Pine?"))["hits"])
+
+    def test_repeated_unfiled_name_is_not_the_subject_of_every_question(self):
+        self.load("Pine opens at noon.", "Pine sells prints.", "Pine is in Denver.")
+        req = dict(
+            mode="orient", view=1, seq=2, query="Where is the Pine skating rink?", k=5
+        )
+        self.assertFalse(self.worker.handle(req)["hits"])
+        self.assertFalse(
+            self.worker.handle(req | dict(query=req["query"].lower()))["hits"]
+        )
+        self.assertTrue(
+            self.worker.handle(req | dict(query="Does Pine sell prints in Denver?"))[
+                "hits"
+            ]
+        )

@@ -61,7 +61,7 @@ class Worker:
         if not 1 <= len(query.strip()) <= 2000:
             raise ValueError("invalid query")
         strategy = "dated" if mode == "recall" else "nearby"
-        hits, names, weak = rank_sources(
+        hits, names, weak, only = rank_sources(
             index,
             (),
             query,
@@ -72,6 +72,8 @@ class Worker:
             req["k"],
         )
         reply["hits"] = [h.id for h in hits]
+        if only:
+            reply["topic_only"] = True
         if mode == "recall" and weak:
             reply["weak"] = True
         source = next((h.id for h in hits if h.via == "naming source"), None)

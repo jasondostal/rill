@@ -14,7 +14,9 @@ A writer saves a single note. The original becomes searchable immediately. The o
 
 A blank session includes the configured owner if known, a reviewed introduction if available, current rules, general reminders that have reached their due date and any explicitly enabled recent project names. It leaves the agenda open. An undated commitment stays in the open list. A pin is a bookmark. Use a project briefing to see its ongoing work. Task searches can cross projects unless a project is supplied.
 
-The local ranker may withhold weak matches from a briefing. Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.
+A familiar name can make unrelated notes score well. For example, a museum newsletter is poor evidence for the date of a museum costume parade. When a project or recurring name dominates a search, the local ranker checks the remaining details in sources about that subject. It looks for shared words in a single note and can use the local embeddings to recognize a paraphrase. If only the name matches, Rill withholds the passages and related interpretations from the task briefing. Direct entity lookups can still follow a verified link. A search may miss a useful analogy, so try the original wording or a broader question.
+
+Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.
 
 ## Prepare an introduction locally
 

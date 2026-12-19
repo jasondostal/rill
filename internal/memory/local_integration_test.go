@@ -200,3 +200,44 @@ func TestLocalWithGraph(t *testing.T) {
 		t.Fatalf("forgotten graph evidence %v %+v", err, r)
 	}
 }
+
+func TestSeparateTheRequestFromTheProject(t *testing.T) {
+	models, python := os.Getenv("RILL_TEST_LOCAL_MODELS"), os.Getenv("RILL_TEST_LOCAL_PYTHON")
+	if models == "" || python == "" {
+		t.Skip("supply local models and interpreter for the offline ranking trial")
+	}
+	dir, err := filepath.Abs("../../experiments/recall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RILL_LOCAL_RECALL_DIR", dir)
+	t.Setenv("RILL_LOCAL_MODELS", models)
+	t.Setenv("RILL_LOCAL_PYTHON", python)
+	ctx := t.Context()
+	s := NewFreeform(newTestStore(t).db, nil)
+	var id string
+	for _, text := range []string{"Pine sells framed prints.", "The Pine shop is open on Saturday.", "Pine will hold a watercolor exhibit."} {
+		r, err := s.Capture(WithSource(ctx, Source{Project: "pine"}), text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = r.MemoryID
+	}
+	stop := s.StartLocalRecall(ctx)
+	defer stop()
+	for _, scope := range []string{"", "pine"} {
+		q := "When is the Pine costume parade?"
+		leads, err := s.Recall(ctx, RecallQuery{Project: scope, Query: q, Explain: true})
+		if err != nil || leads.Caution == "" || len(leads.Memories) == 0 || len(leads.Trace.Unavailable) != 0 {
+			t.Fatalf("expected weak leads from a healthy ranker %+v %v", leads, err)
+		}
+		brief, err := s.Orient(ctx, OrientQuery{Project: scope, Task: q})
+		if err != nil || !strings.Contains(brief.Rendered, "No strong local matches") || strings.Contains(brief.Rendered, "rank 1") {
+			t.Fatalf("unrelated subject %v %+v", err, brief)
+		}
+		brief, err = s.Orient(ctx, OrientQuery{Project: scope, Task: "Would Pine hold a watercolor exhibit?"})
+		if err != nil || !strings.Contains(brief.Rendered, id) {
+			t.Fatalf("lost matching subject %v %+v", err, brief)
+		}
+	}
+}

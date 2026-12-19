@@ -22,8 +22,10 @@ const (
 
 // Only local operations, even if explicit recall has a remote embedder.
 // A task is an explicit search (all projects unless the caller scopes it).
-// Hide snoozed and expired records before ranking.
-func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b *strings.Builder) ([]MemoryHit, error) {
+// Hide snoozed and expired records before ranking. The second result
+// distinguishes a shared name with no support for the topic from an
+// ordinary empty search that might still have a reviewed answer.
+func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b *strings.Builder) ([]MemoryHit, bool, error) {
 	where := RecallQuery{Project: q.Project}.where("") + " AND kind != 'rule' AND " + currentAt(at)
 	b.WriteString("## Task evidence\n")
 	linked, linkErr := s.namedMentions(ctx, q.Task, where)
@@ -45,7 +47,7 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 		}
 		if len(hits) == 0 && len(linked) == 0 {
 			b.WriteString("No strong local matches. Try recall for a broader search. Missing evidence does not establish a decision.\n\n")
-			return nil, nil
+			return nil, local.topicOnly, nil
 		}
 	} else {
 		if s.local != nil {
@@ -55,14 +57,14 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 		var err error
 		hits, err = s.keywordHits(ctx, terms, defaultRecallK, where)
 		if err != nil {
-			return nil, fmt.Errorf("search task evidence: %w", err)
+			return nil, false, fmt.Errorf("search task evidence: %w", err)
 		}
 		if !taskMatch(q, terms, hits) {
+			if len(linked) == 0 {
+				b.WriteString("No strong keyword matches. Try recall for a broader search. Missing evidence does not establish a decision.\n\n")
+				return nil, keywordProjectOnly(q.Task, hits), nil
+			}
 			hits = nil
-		}
-		if len(hits) == 0 && len(linked) == 0 {
-			b.WriteString("No strong keyword matches. Try recall for a broader search. Missing evidence does not establish a decision.\n\n")
-			return nil, nil
 		}
 	}
 	if len(linked) > 0 {
@@ -84,7 +86,7 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 	}
 	writeTaskHits(b, hits, taskEvidenceChars)
 	b.WriteByte('\n')
-	return hits, nil
+	return hits, false, nil
 }
 
 // Use the same current, scoped records as the rest of task orientation.
@@ -180,7 +182,7 @@ func writeTaskHits(b *strings.Builder, hits []MemoryHit, budget int) {
 // Automatic context costs space and can accidentally transfer a decision
 // to another project. Keep weak matches available through explicit recall.
 func taskMatch(q OrientQuery, terms []string, hits []MemoryHit) bool {
-	if len(terms) == 0 || len(hits) == 0 {
+	if len(terms) == 0 || len(hits) == 0 || keywordProjectOnly(q.Task, hits) {
 		return false
 	}
 	for _, name := range destinations(q.Task) {
@@ -255,3 +257,43 @@ var (
 	possibleTaskName = regexp.MustCompile(`\b[A-Z][a-z0-9][a-zA-Z0-9]*\b(?:\s+\b[A-Z][a-z0-9][a-zA-Z0-9]*\b)*`)
 	internalCapital  = regexp.MustCompile(`[a-z][A-Z]`)
 )
+
+// While the ranker is unavailable we still know which project each hit
+// belongs to. Require evidence for a compound request in a single source
+// about that project. An explicit search can still show all the leads.
+func keywordProjectOnly(query string, hits []MemoryHit) bool {
+	text := " " + entityPhrase(query) + " "
+	project := ""
+	for _, h := range hits {
+		label := entityPhrase(h.Project)
+		if len(label) >= 3 && len(label) > len(project) && strings.Contains(text, " "+label+" ") {
+			project = label
+		}
+	}
+	if project == "" {
+		return false
+	}
+	terms := insightTerms(query)
+	for w := range insightTerms(project) {
+		delete(terms, w)
+	}
+	if len(terms) < 2 {
+		return false
+	}
+	for _, h := range hits {
+		body := sourceBody(h)
+		if entityPhrase(h.Project) != project && !strings.Contains(" "+entityPhrase(body)+" ", " "+project+" ") {
+			continue
+		}
+		n := 0
+		for w := range insightTerms(body) {
+			if terms[w] {
+				n++
+			}
+			if n >= 2 {
+				return false
+			}
+		}
+	}
+	return true
+}

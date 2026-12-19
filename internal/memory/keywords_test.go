@@ -163,3 +163,23 @@ func TestBriefingNeedsEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectCannotAnswerAnUnrelatedQuestion(t *testing.T) {
+	hits := []MemoryHit{
+		{Project: "cedar", Memory: "Cedar will publish the monthly newsletter in June."},
+		{Project: "cedar", Memory: "Cedar opened its gallery on Friday."},
+		{Project: "hall", Memory: "Hall already scheduled a costume parade."},
+	}
+	for _, q := range []string{"When is the Cedar costume parade?", "Did Cedar announce a newsletter auction?"} {
+		for _, project := range []string{"", "cedar"} {
+			if taskMatch(OrientQuery{Task: q, Project: project}, keywordTerms(q), hits) {
+				t.Errorf("accepted a project without the requested detail: %s", q)
+			}
+		}
+	}
+	for _, q := range []string{"When will Cedar publish the monthly newsletter?", "Tell me about Cedar", "Did Cedar open its gallery on Friday?"} {
+		if !taskMatch(OrientQuery{Task: q}, keywordTerms(q), hits) {
+			t.Errorf("lost a real match %s", q)
+		}
+	}
+}

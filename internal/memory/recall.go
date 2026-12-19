@@ -163,7 +163,7 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 		}()
 	}
 	lexical, lexicalErr := s.recallByFTS(ctx, q.Query, pool, q)
-	var weak bool
+	var weak, topicOnly bool
 	var local []MemoryHit
 	var identifier [2]string
 	var checkEarlier []string
@@ -174,6 +174,7 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 		} else {
 			local, identifier, weak = got.hits, got.identifier, got.weak
 			checkEarlier = got.checkEarlier
+			topicOnly = got.topicOnly
 			trace.Candidates["local"] = len(local)
 			if len(local) > 0 && len(local) < min(max(defaultRecallK, q.K), 12) {
 				lexical, lexicalErr = nil, nil
@@ -209,7 +210,11 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 	}()
 	var citations rankedList
 	var findings []Finding
-	if s.Freeform() && !q.filteredEvidence() {
+	if len(local) == 0 && len(vector) == 0 && s.Freeform() {
+		topicOnly = keywordProjectOnly(q.Query, lexical)
+		weak = weak || topicOnly
+	}
+	if s.Freeform() && !q.filteredEvidence() && !topicOnly {
 		// Short topic queries can match several revisions of the same
 		// decision. Check the first page of direct hits for shared citations.
 		anchors := seeds[:min(2, len(seeds))]

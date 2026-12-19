@@ -68,7 +68,7 @@ class TitleTests(unittest.TestCase):
         )
         with patch.object(idx.model, "rerank", return_value=[-1.0, -0.1]):
             self.assertIsNone(former_subject(idx, task))
-        hits, _, suppressed = rank_sources(
+        hits, _, suppressed, _ = rank_sources(
             idx, (), "Any fees for Pine Mariner?", "orient", False, "nearby", 2600, 5
         )
         self.assertTrue(suppressed)
@@ -80,7 +80,7 @@ class TitleTests(unittest.TestCase):
             note(2, "Lake trail charges at night"),
             note(3, "The lake trail's working name is Pine."),
         )
-        hits, _, _ = rank_sources(
+        hits, _, _, _ = rank_sources(
             idx, (), "Is Pine free?", "orient", False, "nearby", 2600, 5
         )
         self.assertEqual([h.id for h in hits if h.via == "naming source"], [3])

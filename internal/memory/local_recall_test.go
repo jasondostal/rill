@@ -395,3 +395,23 @@ func TestLocalAlternatingViews(t *testing.T) {
 		}
 	}
 }
+
+func TestSubjectOnlyReplyCannotPromoteWeakResults(t *testing.T) {
+	req := localMessage{Seq: 1, View: 1, Mode: "orient", K: 2}
+	r := localReply{Seq: 1, View: 1, TopicOnly: true, Hits: []int{}}
+	if !r.valid(req, 2) {
+		t.Fatal("valid abstention")
+	}
+	r.Hits = []int{1}
+	if r.valid(req, 2) {
+		t.Fatal("promoted a rejected match to the briefing")
+	}
+	req.Mode = "recall"
+	if r.valid(req, 2) {
+		t.Fatal("no warning attached to explicit search")
+	}
+	r.Weak = true
+	if !r.valid(req, 2) {
+		t.Fatal("rejected an explicit lead with warning")
+	}
+}

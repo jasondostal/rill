@@ -133,3 +133,111 @@ def missing_destination(index, task, hits):
         if requested <= set(tokens(n.project + " " + n.body)):
             return False
     return True
+
+
+# A request about a familiar subject often gets a good score even when
+# its actual question is new. These words do little to distinguish it.
+_FRAME = frozenset(
+    """them him her his these those they she he us just new want know show
+    tell get give remember recall latest current status still actually about
+    again there earlier mention notes project information progress decide
+    decided decision confirm way""".split()
+)
+_ALTERNATIVE = re.compile(r"\b(?:instead of|rather than|as opposed to)\b", re.I)
+
+
+def topic_only(index, task, hits, scoped):
+    """Check the rest of the question independently of the shared name.
+
+    Keep a lexical match grounded in one source. A paraphrase can qualify
+    from either that source's opening or its body. A different project's
+    use of the same words must not fill a hole in the requested one.
+    """
+    if not hits or index.model is None:
+        return False
+    # Evidence for the original need not mention a proposed alternative.
+    question = _ALTERNATIVE.split(task, maxsplit=1)[0]
+    # A new project can be background for an explicit request for a
+    # precedent from another one ("For Acorn, how does Maple look?").
+    preface, comma, rest = question.partition(",")
+    if comma and unseen_names(preface, index.vocabulary):
+        question = rest
+    words = tokens(question)
+    phrase = " " + " ".join(words) + " "
+    rows = []
+    for hit in hits[:5]:
+        n = index.notes[hit.id]
+        rows.append(
+            (index.position[hit.id], set(tokens(n.body)), set(tokens(n.project)))
+        )
+    # Prefer a filing label, including a multiword name. With raw notes
+    # the same distinctive name in several passages is also an anchor.
+    names = [
+        p
+        for p in index.projects
+        if " " + " ".join(p) + " " in phrase
+        and any(set(p) <= tags or set(p) <= body for _, body, tags in rows)
+    ]
+    if names:
+        title = max(
+            names, key=lambda p: (sum(set(p) <= tags for _, _, tags in rows), len(p), p)
+        )
+        anchor = set(title)
+    else:
+        # Allow a lowercase query for a recurring name. Read the
+        # spelling from the original passages, not from the caller.
+        titles = Counter()
+        for h in hits[:5]:
+            titles.update(
+                {
+                    name.lower()
+                    for name in re.findall(
+                        r"\b[A-Z][A-Za-z0-9]{2,}\b", index.notes[h.id].body
+                    )
+                }
+            )
+        candidates = [
+            w
+            for w in words
+            if titles[w] >= 3
+            and w not in _FRAME
+            and (len(index.ids) < 20 or index.idf.get(w, 0) > 1.6)
+        ]
+        if candidates:
+            anchor = {max(candidates, key=lambda w: (titles[w], index.idf.get(w, 0)))}
+        elif scoped:
+            anchor = set()
+        else:
+            return False
+
+    rest = [w for w in words if w not in anchor and w not in _FRAME]
+    # Ignore very common words when embedding. An unseen term still
+    # matters. A bare name or a one-word follow-up provides little basis
+    # for distinguishing an absent topic from different wording.
+    detail = [w for w in rest if len(index.ids) < 20 or index.idf.get(w, 10) > 1.6]
+    if len(set(detail)) < 2:
+        return False
+    # Count a singular and its regular plural as one clue.
+    stems = {
+        (
+            w[:-1]
+            if len(w) >= 5 and w.endswith("s") and not w.endswith(("ss", "us", "is"))
+            else w
+        )
+        for w in rest
+    }
+    positions = []
+    for pos, body, tags in rows:
+        if anchor <= body or anchor <= tags:
+            if sum(w in body or (len(w) >= 4 and w + "s" in body) for w in stems) >= 2:
+                return False
+            positions.append(pos)
+    if not positions:
+        return False
+    # One local encoding, using the same model as the stored vectors.
+    # This cutoff is a relevance heuristic specific to this ranker.
+    vector = index.model.encode([" ".join(detail)])[0]
+    return (
+        max(float((m[positions] @ vector).max()) for m in (index.head, index.body))
+        < 0.30
+    )
