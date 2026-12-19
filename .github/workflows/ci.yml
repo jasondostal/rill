@@ -75,7 +75,7 @@ jobs:
             -X POST http://localhost:8000/sql --data-binary @internal/db/schema.surql >/dev/null
           go test -tags=integration ./internal/memory/
       - name: Upload coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.out
