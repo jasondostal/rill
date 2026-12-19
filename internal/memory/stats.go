@@ -61,16 +61,27 @@ var relationTables = []string{
 	"works_on", "uses", "prefers", "works_at", "depends_on", "part_of", "assertion",
 }
 
-// Stats computes the dashboard aggregates in a handful of GROUP BY queries.
-// Everything is derived from live data; nothing is synthesised.
+type activityRow struct {
+	CreatedAt time.Time `json:"created_at"`
+	Kind      string    `json:"kind"`
+	Project   string    `json:"project"`
+}
+
+// Stats uses the same records for both breakdowns and the time series.
+// A filtered archive may require inspecting text to select these rows.
 func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	out := &StatsResult{Growth: map[string][]int{}}
-
-	// ---- breakdown by kind (+ memories KPI) ----
-	kindCounts, err := s.groupCount(ctx, "memory", "kind", "is_active = true"+s.filter.Memory(""))
-	if err != nil {
-		return nil, fmt.Errorf("kind breakdown: %w", err)
+	var rows []activityRow
+	stmt := "SELECT created_at,kind,project FROM memory WHERE is_active = true" + s.filter.Memory("") + " ORDER BY created_at ASC;"
+	if err := s.db.First(ctx, stmt, &rows); err != nil {
+		return nil, fmt.Errorf("memory activity: %w", err)
 	}
+	kindCounts, projCounts := map[string]int{}, map[string]int{}
+	for _, r := range rows {
+		kindCounts[r.Kind]++
+		projCounts[r.Project]++
+	}
+	buildTimeSeries(q.Days, out, rows)
 	// Emit kinds in canonical order so the UI palette anchors stay stable.
 	for _, k := range ValidKinds {
 		out.KindBreakdown = append(out.KindBreakdown, CountItem{ID: string(k), Count: kindCounts[string(k)]})
@@ -84,10 +95,6 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	}
 
 	// ---- breakdown by project (+ projects KPI) ----
-	projCounts, err := s.groupCount(ctx, "memory", "project", "is_active = true"+s.filter.Memory(""))
-	if err != nil {
-		return nil, fmt.Errorf("project breakdown: %w", err)
-	}
 	for id, c := range projCounts {
 		label := id
 		if id == "" {
@@ -106,24 +113,15 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	for i, t := range ValidEntityTypes {
 		entTables[i] = string(t)
 	}
-	setup, condition := s.entityVisibility()
-	entCounts, err := s.countAfter(ctx, setup, entTables, "merged_into IS NONE"+condition)
+	entCounts, relations, err := s.graphStats(ctx, entTables)
 	if err != nil {
-		return nil, fmt.Errorf("entity breakdown: %w", err)
+		return nil, fmt.Errorf("graph totals: %w", err)
 	}
+	out.KPIs.Relations = relations
 	for _, t := range ValidEntityTypes {
 		c := entCounts[string(t)]
 		out.EntityBreakdown = append(out.EntityBreakdown, CountItem{ID: string(t), Count: c})
 		out.KPIs.Entities += c
-	}
-
-	// ---- relations KPI (active semantic edges) ----
-	relCounts, err := s.countTables(ctx, relationTables, "valid_until IS NONE"+s.filter.Edge())
-	if err != nil {
-		return nil, fmt.Errorf("relations: %w", err)
-	}
-	for _, c := range relCounts {
-		out.KPIs.Relations += c
 	}
 
 	// ---- documents + sessions KPIs ----
@@ -138,11 +136,6 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	}
 	out.KPIs.Sessions = sessCounts["auth_session"]
 
-	// ---- time series: cumulative growth by kind + activity heatmap ----
-	if err := s.buildTimeSeries(ctx, q.Days, out); err != nil {
-		return nil, fmt.Errorf("time series: %w", err)
-	}
-
 	// ---- recent feed ----
 	recent, err := s.ListMemories(ctx, ListMemoriesQuery{Limit: 8})
 	if err != nil {
@@ -153,27 +146,50 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	return out, nil
 }
 
-// buildTimeSeries pulls every active memory's (created_at, kind), buckets by
-// UTC day, and produces a per-day date axis with cumulative-by-kind totals and
-// a daily activity count. Cumulative carries forward true totals, so the curve
-// reflects the real graph even when the window starts mid-history.
-func (s *Store) buildTimeSeries(ctx context.Context, days int, out *StatsResult) error {
-	stmt := `SELECT created_at, kind FROM memory WHERE is_active = true` + s.filter.Memory("") + ` ORDER BY created_at ASC;`
-	res, err := s.db.SQL(ctx, stmt, true)
+// Resolve eligible IDs once per request. Traversing all source and
+// endpoint fields on every edge is expensive on a well-connected graph.
+func (s *Store) graphStats(ctx context.Context, tables []string) (map[string]int, int, error) {
+	setup, condition := s.entityVisibility()
+	nodes := strings.Join(tables, ",") + " WHERE merged_into IS NONE" + condition
+	edges := "valid_until IS NONE"
+	if s.filter != nil {
+		setup += "LET $nodes = (SELECT VALUE id FROM " + nodes + ");"
+		nodes = "$nodes"
+		edges += " AND source IN $sources AND in IN $nodes AND out IN $nodes" + s.filter.EdgeText()
+	}
+	query := setup + "SELECT meta::tb(id) AS name, count() AS n FROM " + nodes + " GROUP BY name;" +
+		"SELECT count() AS n FROM " + strings.Join(relationTables, ",") + " WHERE " + edges + " GROUP ALL;"
+	res, err := s.db.SQL(ctx, query, true)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	type rowT struct {
-		CreatedAt time.Time `json:"created_at"`
-		Kind      string    `json:"kind"`
+	if len(res) < 2 {
+		return nil, 0, fmt.Errorf("incomplete graph counts")
 	}
-	var rows []rowT
-	if len(res) > 0 && len(res[0].Result) > 0 {
-		if err := json.Unmarshal(res[0].Result, &rows); err != nil {
-			return err
-		}
+	var groups []struct {
+		Name string
+		N    int
 	}
+	if err = json.Unmarshal(res[len(res)-2].Result, &groups); err != nil {
+		return nil, 0, err
+	}
+	counts := map[string]int{}
+	for _, r := range groups {
+		counts[r.Name] = r.N
+	}
+	var totals []struct{ N int }
+	if err = json.Unmarshal(res[len(res)-1].Result, &totals); err != nil {
+		return nil, 0, err
+	}
+	n := 0
+	for _, r := range totals {
+		n += r.N
+	}
+	return counts, n, nil
+}
 
+// The visible time window carries forward counts from earlier days.
+func buildTimeSeries(days int, out *StatsResult, rows []activityRow) {
 	const dayFmt = "2006-01-02"
 	today := now().Truncate(24 * time.Hour)
 
@@ -239,7 +255,6 @@ func (s *Store) buildTimeSeries(ctx context.Context, days int, out *StatsResult)
 	for i := 0; i < n; i++ {
 		out.Heatmap[i] = HeatCell{Date: dates[i], Count: heat[i]}
 	}
-	return nil
 }
 
 // groupCount runs `SELECT <field>, count() AS c FROM <table> WHERE <where>
@@ -277,27 +292,16 @@ func (s *Store) groupCount(ctx context.Context, table, field, where string) (map
 // multi-statement round trip and returns table -> count. Tables with no
 // matching rows map to 0.
 func (s *Store) countTables(ctx context.Context, tables []string, where string) (map[string]int, error) {
-	return s.countAfter(ctx, "", tables, where)
-}
-
-func (s *Store) countAfter(ctx context.Context, setup string, tables []string, where string) (map[string]int, error) {
 	if len(tables) == 0 {
 		return map[string]int{}, nil
 	}
 	var sb strings.Builder
-	sb.WriteString(setup)
 	for _, t := range tables {
 		fmt.Fprintf(&sb, "SELECT count() AS c FROM %s WHERE %s GROUP ALL;", t, where)
 	}
 	res, err := s.db.SQL(ctx, sb.String(), true)
 	if err != nil {
 		return nil, err
-	}
-	if setup != "" {
-		if len(res) < len(tables) {
-			return nil, fmt.Errorf("incomplete table counts")
-		}
-		res = res[len(res)-len(tables):]
 	}
 	out := map[string]int{}
 	for i, t := range tables {

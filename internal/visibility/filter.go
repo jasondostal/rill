@@ -104,5 +104,11 @@ func (f *Filter) Edge() string {
 }
 
 func (f *Filter) Endpoints() string {
-	return f.Entity("in.") + f.Entity("out.") + f.sql("", "predicate", "role_title", "valence")
+	return f.Entity("in.") + f.Entity("out.") + f.EdgeText()
+}
+
+// EdgeText checks only the fields on the relationship. A caller using
+// this separately must already have filtered the source and both nodes.
+func (f *Filter) EdgeText() string {
+	return f.sql("", "predicate", "role_title", "valence")
 }

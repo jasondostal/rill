@@ -128,7 +128,10 @@ func (s *Store) entityVisibility() (setup, condition string) {
 	if s.filter == nil {
 		return "", ""
 	}
-	return "LET $visible = (SELECT VALUE out FROM mentions WHERE in.is_active = true" + s.filter.Memory("in.") + ");", s.filter.Entity("") + " AND id IN $visible"
+	// An entity can have many mentions. Check the source text once.
+	setup = "LET $sources = (SELECT VALUE id FROM memory WHERE is_active = true" + s.filter.Memory("") + ");" +
+		"LET $visible = array::distinct((SELECT VALUE out FROM mentions WHERE in IN $sources));"
+	return setup, s.filter.Entity("") + " AND id IN $visible"
 }
 
 func (s *Store) listOneTable(ctx context.Context, t EntityType, promoted *bool, sortBy string, limit int) ([]EntityRow, error) {
