@@ -1,5 +1,6 @@
 """Optional diagnostic for an agent checking a particular statement."""
 
+import calendar
 import re
 from collections import Counter
 
@@ -125,7 +126,12 @@ _DESTINATION = re.compile(
 
 def missing_destination(index, task, hits):
     """Evidence for the project alone can't identify the requested target."""
-    requested = {w for name in _DESTINATION.findall(task) for w in tokens(name)}
+    requested = {
+        w
+        for match in _DESTINATION.finditer(task)
+        if not (match[0].lower().startswith("on ") and match[1] in calendar.day_name)
+        for w in tokens(match[1])
+    }
     if not requested:
         return False
     for h in hits:

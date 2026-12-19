@@ -2,6 +2,7 @@ package memory
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -71,7 +72,7 @@ func indexInsight(v insight) insightIndex {
 // An independent source match is a tiebreaker. Shared project or owner
 // names carry little information inside that project. Give more weight
 // to the specific subject and object than to incidental words in prose.
-func (v insight) relevance(phrase string, terms, primary map[string]bool, index insightIndex, df map[string]int, size int) float64 {
+func (v insight) relevance(phrase string, terms []string, primary map[string]bool, index insightIndex, df map[string]int, size int) float64 {
 	names := []string{v.Relation.Subject, v.Relation.Object, v.Scope}
 	for _, n := range names {
 		if len(phrase) > 2 && entityPhrase(n) == phrase {
@@ -81,7 +82,7 @@ func (v insight) relevance(phrase string, terms, primary map[string]bool, index 
 	direct := slices.ContainsFunc(v.Quotes, func(q dream.Quote) bool { return primary[q.ID] })
 	clues, topics, named, strong := 0, 0, 0, false
 	score := 0.
-	for k := range terms {
+	for _, k := range terms {
 		if !index.content[k] {
 			if index.quote[k] && !isAllDigits(k) {
 				clues++
@@ -220,23 +221,43 @@ func (v insightIndex) missesDetail(details []map[string]bool) bool {
 	return false
 }
 
+// Compare the first few original passages before a reviewed statement
+// can lead the answer. One first-place source or two other strong sources
+// count equally. Multiple quotes from one passage count just once.
+func (v insight) directSupport(hits []MemoryHit) int {
+	n := 0
+	for i, h := range hits[:min(len(hits), 3)] {
+		if slices.Contains(v.Sources, h.ID) {
+			if i == 0 {
+				return 2
+			}
+			n++
+		}
+	}
+	return n
+}
+
 func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int) []insight {
 	if len(rows) == 0 || limit <= 0 {
 		return nil
 	}
 	names := requiredSubjects(query, rows)
 	collaboration := asksAboutWork(query)
+	leading := hits[:min(len(hits), taskPrimary)]
 	primary := map[string]bool{}
 	originals := map[string]string{}
-	for _, h := range hits[:min(len(hits), taskPrimary)] {
+	for _, h := range leading {
 		primary[h.ID] = true
 		if len(names) > 0 {
 			originals[h.ID] = " " + entityPhrase(sourceBody(h)) + " "
 		}
 	}
 	terms := insightTerms(query)
+	// Accumulate floating point weights in a stable order, including ties.
+	ordered := slices.Sorted(maps.Keys(terms))
 	phrase := entityPhrase(query)
-	details := directDetails(phrase, names, hits[:min(len(hits), taskPrimary)])
+	details := directDetails(phrase, names, leading)
+	titles := titlesInEvidence(phrase, leading)
 	df := map[string]int{}
 	index := make([]insightIndex, len(rows))
 	for i, r := range rows {
@@ -252,13 +273,13 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	var ranked []candidate
 	var latest time.Time
 	for i, r := range rows {
-		if !r.coversNames(names, originals) || index[i].missesDetail(details) {
+		if !r.coversNames(names, originals) || index[i].missesDetail(details) || !r.coversTitles(titles, leading) {
 			continue
 		}
 		if collaboration && r.Section != "collaboration" && r.Section != "preference" {
 			continue
 		}
-		score := r.relevance(phrase, terms, primary, index[i], df, len(rows))
+		score := r.relevance(phrase, ordered, primary, index[i], df, len(rows))
 		if score == 0 && permissionQuestion.MatchString(query) && !pastQuestion.MatchString(query) && len(names) > 0 && explicitAuthority.MatchString(r.Text) {
 			// A short authorization can use a provider's name or the
 			// word "allowed" while the question describes the operation.
@@ -301,9 +322,22 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 		}
 	}
 	current := !history && (permission || choice || !released.IsZero() || statusQuestion.MatchString(query))
+	// Retrieval order alone cannot resolve a change in permission or a
+	// disputed choice. Preserve the decision and chronology checks there.
+	disputed := slices.ContainsFunc(ranked, func(c candidate) bool { return rows[c.i].Kind == "conflict" })
+	authorityEvidence := permission && slices.ContainsFunc(ranked, func(c candidate) bool {
+		return explicitAuthority.MatchString(rows[c.i].Text)
+	})
+	useSupport := !choice && released.IsZero() && !authorityEvidence && !disputed
+	// A past event can be relevant even if a newer status replaced it.
+	// Keep the current state first on a request about permission or a decision.
+	preferCurrent := !history && (current || !earlierPeriod.MatchString(query))
 	for i, c := range ranked {
 		r := rows[c.i]
-		if !history && r.Historical {
+		if useSupport {
+			ranked[i].score *= 1 + float64(r.directSupport(leading))
+		}
+		if preferCurrent && r.Historical {
 			ranked[i].score *= 0.6
 		}
 		if current {
@@ -342,9 +376,15 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 		}
 	}
 	slices.SortStableFunc(ranked, func(a, b candidate) int { return cmp.Compare(b.score, a.score) })
+	// Avoid padding the answer with distant runners-up, but retain
+	// competing interpretations when the evidence itself is in conflict.
+	minimum := 2.0 / 3
+	if disputed {
+		minimum = .48
+	}
 	var out []insight
 	for _, c := range ranked {
-		if len(out) >= limit || c.score < ranked[0].score*.48 {
+		if len(out) >= limit || c.score < ranked[0].score*minimum {
 			break
 		}
 		item := rows[c.i]
@@ -355,7 +395,7 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 			continue
 		}
 		if !history {
-			item.checkLater(terms, hits[:min(len(hits), taskPrimary)])
+			item.checkLater(terms, leading)
 		}
 		out = append(out, item)
 	}

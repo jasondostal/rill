@@ -135,6 +135,14 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn("topic_only", answer)
         self.assertTrue(self.worker.handle(req | dict(query="What is Pine?"))["hits"])
 
+    def test_scheduled_day_does_not_hide_a_hold(self):
+        self.load("Pine catalog printing is on hold.", "Pine hours changed.")
+        req = dict(mode="orient", view=1, seq=2, k=5)
+        q = "Can we start Pine catalog printing on Monday?"
+        self.assertIn(1, self.worker.handle(req | dict(query=q))["hits"])
+        q = "Can we start Pine catalog printing via Greenhouse?"
+        self.assertFalse(self.worker.handle(req | dict(query=q))["hits"])
+
     def test_inflected_topic_requires_evidence_in_the_same_subject(self):
         self.load(
             "Pine agreed to displaying restored photographs.",

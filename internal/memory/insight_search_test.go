@@ -141,3 +141,76 @@ func TestAProjectChangeDoesNotReverseASpecificProposal(t *testing.T) {
 		t.Error("missed the actual decision about the postcard")
 	}
 }
+
+func TestTitleSupportedByOriginalBeatsOrdinaryPhrase(t *testing.T) {
+	plain := convertFact(dream.Page{Project: "park"}, dream.Fact{
+		Subject: "Museum", Predicate: "offers", Object: "a garden trail",
+		Text:   "The garden trail is a short walk away.",
+		Quotes: []dream.Quote{{ID: "b", Role: "support", Text: "The garden trail is a short walk away."}},
+	})
+	hits := []MemoryHit{
+		{ID: "a", Memory: "Morgan enjoyed solving the colored puzzles in Walk Away."},
+		{ID: "b", Memory: plain.Text},
+	}
+	for _, q := range []string{"What did Morgan like about Walk Away?", "what did morgan like about walk away?"} {
+		if rows := relevantInsights(q, []insight{plain}, hits, 3); len(rows) > 0 {
+			t.Errorf("used an ordinary phrase for a title in %q", q)
+		}
+	}
+	same := convertFact(dream.Page{Project: "games"}, dream.Fact{
+		Subject: "Morgan", Predicate: "likes", Object: "the colored puzzles",
+		Text:   "Morgan likes the colored puzzles in walk away.",
+		Quotes: []dream.Quote{{ID: "a", Role: "support", Text: "Morgan enjoyed solving the colored puzzles"}},
+	})
+	rows := relevantInsights("What did Morgan like about Walk Away?", []insight{plain, same}, hits, 3)
+	if len(rows) != 1 || rows[0].Text != same.Text {
+		t.Fatalf("lost the source or admitted an unrelated note: %+v", rows)
+	}
+}
+
+func TestPreferStatementSupportedByFirstOriginal(t *testing.T) {
+	page := dream.Page{Project: "museum"}
+	makeItem := func(id, text, scope string) insight {
+		return convertFact(page, dream.Fact{
+			Subject: "Museum", Predicate: "has", Object: "an exhibit", Scope: scope, Text: text,
+			Quotes: []dream.Quote{{ID: id, Role: "support", Text: text}},
+		})
+	}
+	outcome := makeItem("a", "The Museum fixed all five lighting defects by installing a new dimmer.", "exhibit maintenance")
+	general := makeItem("b", "The Museum summer exhibit now includes a sign at the entrance.", "Museum summer exhibit")
+	hits := []MemoryHit{{ID: "a", Memory: outcome.Text}, {ID: "b", Memory: general.Text}}
+	rows := relevantInsights("Were the Museum lighting defects in the summer exhibit fixed?", []insight{general, outcome}, hits, 3)
+	if len(rows) == 0 || rows[0].Text != outcome.Text {
+		t.Errorf("secondary report stole the lead: %+v", rows)
+	}
+}
+
+func TestSupportDoesNotGrantPermission(t *testing.T) {
+	makeItem := func(id, date, text string) insight {
+		stamp, _ := time.Parse(time.DateOnly, date)
+		page := dream.Page{Project: "museum", ID: id, Inputs: []dream.Ref{{ID: id, Revision: stamp}}}
+		return convertFact(page, dream.Fact{Subject: "Museum", Object: "catalog printing", Scope: "Museum catalog", Category: "decision", Text: text, Quotes: []dream.Quote{{ID: id, Role: "support", Text: text}}})
+	}
+	draft := makeItem("draft", "2024-01-10", "Museum catalog printing will begin on Monday.")
+	later := makeItem("later", "2024-01-11", "Museum catalog printing is on hold.")
+	hits := []MemoryHit{{ID: "draft", Memory: draft.Text}}
+	rows := relevantInsights("Can we start Museum catalog printing on Monday?", []insight{draft, later}, hits, 3)
+	if len(rows) == 0 || rows[0].Text != later.Text {
+		t.Fatalf("earlier plan displaced the hold: %+v", rows)
+	}
+}
+
+func TestEarlierEventReportCanOutrankUnrelatedCurrentStatus(t *testing.T) {
+	claim := func(id, text, object string) insight {
+		return convertFact(dream.Page{Project: "gallery"}, dream.Fact{Scope: "Gallery", Subject: "Gallery", Object: object, Text: text,
+			Quotes: []dream.Quote{{ID: id, Role: "support", Text: text}}})
+	}
+	history := claim("a", "The Gallery leaks shared a single cause, a loose joint.", "the loose joint")
+	history.Historical = true
+	status := claim("b", "The Gallery summer exhibits have been moved into another hall.", "summer exhibits")
+	hits := []MemoryHit{{ID: "a", Memory: history.Text}, {ID: "b", Memory: status.Text}}
+	rows := relevantInsights("Were the leaks in the early Gallery exhibits related?", []insight{history, status}, hits, 3)
+	if len(rows) == 0 || rows[0].Text != history.Text {
+		t.Fatalf("missed the requested event: %+v", rows)
+	}
+}

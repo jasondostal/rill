@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jasondostal/rill/internal/dream"
 )
@@ -43,6 +44,47 @@ func (v insight) coversNames(names []string, originals map[string]string) bool {
 	return true
 }
 
+// A title can also be an ordinary phrase. Only disambiguate it when
+// a leading original uses the words together as a name. The caller may
+// have typed in lowercase and a summary may have used an alias.
+func titlesInEvidence(phrase string, hits []MemoryHit) []*regexp.Regexp {
+	var titles []*regexp.Regexp
+	seen := map[string]bool{}
+	phrase = " " + phrase + " "
+	for _, h := range hits[:min(2, len(hits))] {
+		for _, group := range possibleTaskName.FindAllString(sourceBody(h), -1) {
+			words := strings.Fields(group)
+			for i := 1; i < len(words); i++ {
+				a, b := words[i-1], words[i]
+				key := strings.ToLower(a + " " + b)
+				if seen[key] || keywordStop[strings.ToLower(a)] || !strings.Contains(phrase, " "+key+" ") {
+					continue
+				}
+				seen[key] = true
+				titles = append(titles, regexp.MustCompile(`\b`+regexp.QuoteMeta(a)+`\s+`+regexp.QuoteMeta(b)+`\b`))
+			}
+		}
+	}
+	return titles
+}
+
+func (v insight) coversTitles(titles []*regexp.Regexp, hits []MemoryHit) bool {
+	for _, title := range titles {
+		if title.MatchString(v.Text) || title.MatchString(v.Scope) ||
+			title.MatchString(v.Relation.Subject) || title.MatchString(v.Relation.Object) {
+			continue
+		}
+		if !slices.ContainsFunc(v.Quotes, func(q dream.Quote) bool {
+			return title.MatchString(q.Text) || slices.ContainsFunc(hits, func(h MemoryHit) bool {
+				return h.ID == q.ID && title.MatchString(sourceBody(h))
+			})
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 // A question about the working relationship is usually phrased as an
 // instruction to the next agent. A general profile may use none of its words.
 var collaborationQuery = regexp.MustCompile(`(?i)\b(?:working (?:relationship|agreement|style)|collaboration (?:style|preferences)|how (?:do|does|should|can) .{0,48}\b(?:work|working|collaborate|interact|communicate) (?:together|with (?:me|you|us|(?:an? |the )?(?:agent|assistant)s?))\b|(?:what|how) .{0,32}\b(?:want|expect|prefer) from (?:me|you|(?:an? |the )?(?:agent|assistant)s?))\b`)
@@ -56,6 +98,7 @@ func asksAboutWork(query string) bool {
 // turn a proposal, a plan or an absence of evidence into permission.
 var (
 	permissionQuestion = regexp.MustCompile(`(?i)\b(?:can (?:i|you|we)|may (?:i|you|we)|permi(?:ssion|tted)|approv(?:al|ed)|cleared|allowed|okay (?:for|to)|authorized)\b`)
+	earlierPeriod      = regexp.MustCompile(`(?i)\b(?:early|earliest|older|former|past|prior)\b`)
 	pastQuestion       = regexp.MustCompile(`(?i)\b(?:original(?:ly)?|previous(?:ly)?|earlier|before then|history|back then|at first|(?:was|were|did) (?:our|its|their|the) first|used to|initial(?:ly)?|at the time)\b`)
 	explicitAuthority  = regexp.MustCompile(`(?i)\b(?:approv(?:al|ed)|authori[sz](?:ed|ation)|permi(?:ssion|tted)|allow(?:ed|s)|withdrew|withdrawn|on hold|paused|suspended|go.ahead|cleared|forbids?|prohibited|must not|do not)\b`)
 	provisional        = regexp.MustCompile(`(?i)\b(?:propos(?:al|ed)|unagreed|not (?:yet )?(?:agreed|chosen|confirmed)|considering|undecided|awaiting|still needs|has yet to|plans? to|asked to|before (?:further|starting|implementing))\b`)
@@ -117,6 +160,13 @@ var namedDestination = regexp.MustCompile(`(?i:\b(?:into|onto|via|through|using|
 func destinations(query string) []string {
 	var names []string
 	for _, match := range namedDestination.FindAllStringSubmatch(query, -1) {
+		// A hold remains relevant on a specific weekday. A day in a
+		// scheduling question is not a platform or a destination.
+		if strings.HasPrefix(strings.ToLower(match[0]), "on ") {
+			if _, err := time.Parse("Monday", match[1]); err == nil {
+				continue
+			}
+		}
 		if name := strings.ToLower(match[1]); !keywordStop[name] {
 			names = append(names, " "+name+" ")
 		}
