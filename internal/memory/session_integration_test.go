@@ -60,6 +60,35 @@ func TestStartSessionDoesNotPickATask(t *testing.T) {
 	}
 }
 
+func TestOrientStartupRequestKeepsScopeWithoutSearching(t *testing.T) {
+	s := NewFreeform(newTestStore(t).db, nil)
+	ctx := t.Context()
+	for _, p := range []RememberPayload{
+		{Kind: KindFact, Summary: "Orient the lighthouse lens towards the east.", Author: "test"},
+		{Kind: KindDecision, Summary: "Start a new session with the art class.", Project: "studio", Author: "test", Open: true},
+	} {
+		if _, err := s.Remember(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, project := range []string{"", "studio"} {
+		blank, err := s.Orient(ctx, OrientQuery{Project: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, task := range []string{"Can you orient?", "Starting a new session.", "No task yet"} {
+			got, err := s.Orient(ctx, OrientQuery{Project: project, Task: task})
+			if err != nil || got.Scope != blank.Scope || got.Rendered != blank.Rendered {
+				t.Errorf("unexpected search for %q in %q: %v", task, project, err)
+			}
+		}
+	}
+	got, err := s.Orient(ctx, OrientQuery{Task: "Can you orient the lighthouse lens?"})
+	if err != nil || !strings.Contains(got.Rendered, "towards the east") {
+		t.Fatalf("lost the actual task: %v %+v", err, got)
+	}
+}
+
 func TestReviewedSessionContextFromStructuredHistory(t *testing.T) {
 	s := NewFreeform(newTestStore(t).db, nil)
 	ctx := t.Context()

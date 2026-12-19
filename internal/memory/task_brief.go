@@ -20,6 +20,23 @@ const (
 	taskPreviewChars  = 600
 )
 
+// Some clients echo the user's startup request into the optional task field.
+// Only recognize whole requests with no subject. Never strip words from a
+// real query or change the project. Explicit recall always searches.
+const (
+	orientCommand = `(?:(?:run|call|use) (?:the )?)?orient(?:\(\)| me| us| yourself| tool)?|get oriented`
+	sessionStart  = `(?:(?:i|we) )?(?:just )?start(?:ed|ing)? (?:a |the |this )?(?:new |fresh )?session|(?:new|fresh) session`
+	noTask        = `no (?:specific )?task(?: yet)?`
+)
+
+var startupRequest = regexp.MustCompile(`(?i)^(?:(?:can|could|will|would) you )?(?:please )?(?:` +
+	orientCommand + `|(?:` + sessionStart + `)(?: and have ` + noTask + `)?|(?:(?:i|we) have )?` + noTask +
+	`)(?:,? please)?[.!?]*$`)
+
+func startupOnly(task string) bool {
+	return task != "" && startupRequest.MatchString(strings.Join(strings.Fields(task), " "))
+}
+
 func (s *Store) taskWhere(project string, at time.Time) string {
 	return RecallQuery{Project: project, filter: s.filter}.where("") + " AND kind != 'rule' AND " + currentAt(at)
 }

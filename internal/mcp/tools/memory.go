@@ -286,7 +286,7 @@ func (t *OrientTool) Definition() mcp.ToolDefinition {
 			RequiredScopes: []string{"read"},
 			InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 				"project": map[string]any{"type": "string"},
-				"task":    map[string]any{"type": "string", "maxLength": 2000},
+				"task":    map[string]any{"type": "string", "maxLength": 2000, "description": "Concrete work or a question to research. Omit this field at startup, including when the user simply asks to orient."},
 			}},
 		}
 	}

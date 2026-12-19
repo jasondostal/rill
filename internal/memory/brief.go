@@ -24,6 +24,9 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 	if utf8.RuneCountInString(q.Task) > 2000 {
 		return nil, errs("task exceeds 2000 characters")
 	}
+	if startupOnly(q.Task) {
+		q.Task = ""
+	}
 	at := now()
 	scope, filter := "global", " AND project IS NONE"
 	if q.Project != "" {

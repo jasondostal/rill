@@ -8,6 +8,28 @@ import (
 	"time"
 )
 
+func TestStandaloneStartupRequests(t *testing.T) {
+	for _, task := range []string{
+		"orient()", "Please orient me.", "Can you orient?", "Could you please run orient?",
+		"Get oriented, please", "STARTING a fresh session", "New session.",
+		"I just started a session and have no task yet.", "We have no specific task yet",
+	} {
+		if !startupOnly(task) {
+			t.Errorf("searched without a subject: %q", task)
+		}
+	}
+	for _, task := range []string{
+		"How does orient work?", "Can you orient me on the project?", "orient() results",
+		"New session timeout", "starting a session on a phone", "When did the session start?",
+		"No task yet for the museum?", "No task assigned", "Orient Express", `"orient"`,
+		"Please orient. Which version shipped?", "orient\ncheck the rollout", "Help me get oriented in Paris",
+	} {
+		if startupOnly(task) {
+			t.Errorf("dropped a real task: %q", task)
+		}
+	}
+}
+
 func TestDirectWordingDoesNotDemoteHistoricalRecords(t *testing.T) {
 	expired := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	hits := []MemoryHit{{ID: "match", ValidUntil: &expired}, {ID: "other"}}
