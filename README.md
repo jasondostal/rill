@@ -26,7 +26,7 @@ RILL_ALLOW_REMOTE_SETUP=1 docker compose up -d --build --wait
 
 Create the first administrator at [localhost setup](http://127.0.0.1:9090/setup). Then run `docker compose up -d --no-deps --wait rill` to restore the setup restriction. Sign in and issue a personal token in Settings. See the [deployment guide](docs/DEPLOY.md) for proxy configuration, authentication and data storage.
 
-The standard build includes the web app, keyword search and graph traversal. The [local ranking build](deploy/pilot/README.md) adds semantic search without a provider key. The server never sends notes to a generative model on capture or recall.
+The standard build includes the web app, keyword search and graph traversal. The [local ranking build](deploy/pilot/README.md) adds semantic search without a provider key. The server never sends notes to a generative model on capture or recall. An optional [background review](docs/background-review.md) can compare authorized evidence, track changes and surface disputed claims between sessions.
 
 To try the capture API without a persistent installation, run `python3 scripts/test-capture.py` from the checkout. It needs Docker, Python 3 and Go 1.26.12 or newer. For local UI development, run `npm ci && npm run dev` in `frontend` with a server listening on port 9090.
 
@@ -38,6 +38,8 @@ To try the capture API without a persistent installation, run `python3 scripts/t
 
 ```bash
 rill remember --project atlas "For Atlas exports we picked CSV because the importers already accept it."
+rill orient
+rill orient --project atlas
 rill orient --project atlas --task "Implement the export format"
 rill recall "Why CSV?" --explain
 rill recall "Atlas exports" --strategy literal

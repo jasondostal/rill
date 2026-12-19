@@ -12,7 +12,7 @@ The included Compose stack builds the Go server and web app from the checkout. I
 
 The initial bootstrap token is in `/var/lib/rill/initial-admin-token` on the application volume. It expires after seven days. Keep the file private and remove it after provisioning permanent access. Removing the file does not revoke the token. Manage tokens in Settings. Rill stores authentication events for 90 days.
 
-The standard image supports keyword search, graph traversal and reviewed findings. The [local ranking build](../deploy/pilot/README.md) adds semantic search with an offline worker. No provider key is needed for either build. Remote embeddings and external dream agents require explicit configuration and can transmit text outside the server.
+The standard image supports keyword search, graph traversal and reviewed findings. The [local ranking build](../deploy/pilot/README.md) adds semantic search with an offline worker. No provider key is needed for either build. Remote embeddings, external dream agents and [automatic background review](background-review.md) require explicit configuration and can transmit text outside the server. Keep policies and keys outside images. Review comes disabled by default.
 
 ## Upgrade
 

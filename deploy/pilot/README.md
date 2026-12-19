@@ -1,6 +1,6 @@
 # Single-field capture pilot
 
-The server accepts `{"memory":"the original words"}` from MCP and REST. The CLI, web app and sidecar in this checkout use the same contract. Reconnect MCP clients after switching versions. No agent-side graph annotation, duplicate check or type selection is required. Existing records stay readable. The service does not automatically publish inferred facts or run a generative model.
+The server accepts `{"memory":"the original words"}` from MCP and REST. The CLI, web app and sidecar in this checkout use the same contract. Reconnect MCP clients after switching versions. No agent-side graph annotation, duplicate check or type selection is required. Existing records stay readable. By default the service performs no generative inference. The optional [background worker](../../docs/background-review.md) reviews eligible notes under an explicit policy and spending limit.
 
 ## Build the local search image
 
@@ -15,7 +15,7 @@ packages=$("$worker" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'
 deploy/pilot/build.sh "$packages" /absolute/path/to/models rill:pilot
 ```
 
-The image contains the static server, embedded web app, Python worker and local models. The worker uses pipes and an in-memory index. It sees eligible note text and queries. Keep model-provider keys out of the service. The root Dockerfile gives a smaller keyword-only build with the same capture contract.
+The image contains the static server, embedded web app, Python worker and local models. The worker uses pipes and an in-memory index. It sees eligible note text and queries. The ranker requires no model-provider key. Keep any separate review key in a private read-only mount. The root Dockerfile gives a smaller keyword-only build with the same capture contract.
 
 ## Check the clients
 

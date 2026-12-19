@@ -1,6 +1,6 @@
 # Capture, retrieval and replay
 
-Write a note in your own words. Rill keeps the original wording and tracks revisions so a reader can check a claim later. For a short task briefing use `orient` with a task. For supporting documents and specific details, try `recall` and `get_memory`. An optional review step can summarize the evidence ahead of time. Recall does not call a generative model.
+Write a note in your own words. Rill keeps the original wording and tracks revisions so a reader can check a claim later. For a short task briefing use `orient` with a task. For supporting documents and specific details, try `recall` and `get_memory`. An optional [background review](background-review.md) can compare new evidence with earlier facts, identify changes, and flag conflicts. Recall does not call a generative model.
 
 For the [paired recall experiment](../experiments/recall/README.md), export a frozen trial journal. A separate read-only MCP process can compare text search with local semantic search, check changing decisions and display exact passages. It requires no changes to the Go service or its database.
 
@@ -26,7 +26,7 @@ The REST equivalent is `POST /api/remember` with the same object. The CLI, web U
 
 | Operation | Behavior |
 | --- | --- |
-| `orient` | Combine reviewed general and project context with rules, live follow-ups, pins and new notes. No graph or model call required. |
+| `orient` | Start with a general introduction, resume a specific project or request evidence for a task. No generative call is required. |
 | `recall` | Ask a question, search keywords or look up a known string. Automatic search can also use local similarity, linked entities and reviewed citations. |
 | `get_memory` | Inspect the current memory and original wording by ID. |
 | `list_memories` | Browse active records in recording order. |
@@ -63,7 +63,7 @@ The note has no application character budget. HTTP and database request sizes st
 
 ## Prepare and review a dream
 
-A general run uses unscoped notes to propose identity, the working relationship, preferences and current events. A project run uses notes explicitly labeled with that project to propose its current state, decisions, open questions and recent developments. Set the project through the client header at capture or move a note with `edit_memory`. Only active free-form notes are input. Snoozed notes stay out until due.
+A general run uses unscoped notes to propose identity, the working relationship, preferences and current events. A project run uses notes explicitly labeled with that project to propose its current state, decisions, open questions and recent developments. Set the project through the client header at capture or move a note with `edit_memory`. By default this manual snapshot includes active free-form notes only. Repeated `--source` flags select exact same-scope records, including structured history and standing rules. See [selected profiles](background-review.md#prepare-an-introduction-locally). Snoozed notes stay out until due.
 
 The CLI runs against the trial server through `RILL_HOST` and `RILL_TOKEN`. Use `rill dream prepare` for the general snapshot or add `--project demo` to focus. The response supplies a run ID, cutoff, note IDs and revisions, instructions, permitted sections and the notes themselves. Treat this packet as private. The server retains the manifest, so the draft can arrive later without including subsequent writes. Live runs and replay show the agent one copy of identical wording with the same scope, pin and follow-up state. The other IDs remain in the manifest with `same_text_as` and cannot supply a second vote. A paraphrase can still repeat the same event.
 
@@ -136,13 +136,13 @@ Use the ID printed by the first command for `run_id`. Inspection shows each cite
 
 ## Retrieval and freshness
 
-`orient()` shows general context. A project briefing adds that project's reviewed findings and uses the requested project's live notes, pins and follow-ups. Global rules remain in force. The general and project sections have independent cutoffs. New evidence is selected by exact input membership, so a note that lands while a run is in progress still appears. Live lists have a bounded preview and point to the full records.
+`orient()` shows general context. Undated follow-ups, pins and generic recent note bodies stay out of a blank introduction. A project briefing adds that project's reviewed findings and uses the requested project's live notes, pins and follow-ups. Global rules remain in force. The general and project sections have independent cutoffs. New evidence is selected by exact input membership, so a note that lands while a run is in progress still appears. Live lists have a bounded preview and point to the full records.
 
 ### Corrections after publication
 
 A review describes the notes its author saw. Every read rechecks those revisions. A change or deletion of an input hides the affected interpretation. Adding a new note keeps a valid older review readable. The briefing warns when that review has left out visible filings in its scope. Other projects do not trigger that warning.
 
-Each finding returned by `recall` carries `evidence_through`, the preparation cutoff. `newer_evidence` lists later matches in the same scope among the leading direct results that were outside the review. This list can include a proposal or an unrelated detail. Read the sources before deciding whether anything changed.
+For manual findings, `evidence_through` gives the preparation cutoff. For automatic findings it gives the latest revision among the cited sources. `newer_evidence` lists later matches in the same scope among the leading direct results that were outside the review. This list can include a proposal or an unrelated detail. Read the sources before deciding whether anything changed.
 
 When the leading direct result was filed after a review in its scope, a simple report that cites only one already ranked source cannot give that source an extra vote. The report remains visible with its citation. This covers keyword search in automatic mode too. It can protect a correction, but a newer result could also describe a proposal or a different issue. Read both.
 

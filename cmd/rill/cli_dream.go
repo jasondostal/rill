@@ -44,7 +44,7 @@ func dreamCmd() *cobra.Command {
 	root := &cobra.Command{Use: "dream", Short: "Prepare evidence, review a draft or publish a briefing"}
 	var project string
 	root.PersistentFlags().StringVar(&project, "project", "", "Focus on one project (default: unscoped notes)")
-	root.AddCommand(replayCmd(&project), inspectDreamCmd(), dreamStatusCmd(), reviewListCmd(&project), reviewVisibilityCmd("hide", true), reviewVisibilityCmd("restore", false))
+	root.AddCommand(fingerprintCmd(&project), replayCmd(&project), inspectDreamCmd(), dreamStatusCmd(), reviewListCmd(&project), reviewVisibilityCmd("hide", true), reviewVisibilityCmd("restore", false))
 	root.AddCommand(&cobra.Command{
 		Use: "retry", Short: "Retry malformed automatic reviews within the spending limit (admin)", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -384,4 +384,33 @@ func reviewVisibilityCmd(action string, hidden bool) *cobra.Command {
 			}
 			return writeJSON(cmd.OutOrStdout(), result)
 		}}
+}
+
+// This is a local inspection. The CLI cannot change the server policy.
+func fingerprintCmd(project *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "fingerprint <memory-id>",
+		Short: "Inspect private source text and its revision fingerprint without approving it",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var row memory.MemoryRow
+			id := strings.TrimPrefix(args[0], "memory:")
+			if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/?#") {
+				return fmt.Errorf("expected a memory ID")
+			}
+			if err := newRESTClient().get(cmd.Context(), "/api/memory/"+url.PathEscape(id), &row); err != nil {
+				return err
+			}
+			if row.ID != "memory:"+id || !row.IsActive || row.UpdatedAt.IsZero() || row.Kind == "rule" {
+				return fmt.Errorf("expected an active non-rule memory")
+			}
+			if *project != "" && *project != row.Project {
+				return fmt.Errorf("project scope does not match")
+			}
+			n := row.ReviewNote("")
+			return writeJSON(cmd.OutOrStdout(), map[string]any{
+				"id": n.ID, "project": n.Project, "updated_at": n.Updated, "text": n.Text, "outcome": n.Outcome, "sha256": n.Fingerprint(),
+			})
+		},
+	}
 }

@@ -1,6 +1,7 @@
 """Exercise the deployed image shape with synthetic data only. Never uses RILL_HOST."""
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -143,8 +144,13 @@ def check(launch, client, options):
         row = json.loads(cli("memory", saved, "--json"))
         assert row["memory"] == "Navigation beacon" and row["author"] == "fixture-author"
         assert row["project"] == "fixture" and "summary" not in row and "details" not in row
+        checked = json.loads(cli("dream", "fingerprint", saved))
+        fields = [saved, "fixture", row["memory"], "", row["updated_at"]]
+        assert checked["text"] == row["memory"]
+        assert checked["sha256"] == hashlib.sha256("\0".join(fields).encode()).hexdigest()
         cli("edit-memory", saved, "--memory", "Updated beacon", "--pinned")
         assert "Updated beacon" in cli("memory", saved)
+        assert json.loads(cli("dream", "fingerprint", saved))["sha256"] != checked["sha256"]
         assert raw in cli("memories") and raw in cli("memory", raw_id)
         assert raw in cli("recall", "fixture lantern") and raw not in cli("orient")
         assert "beacon" in cli("orient", "--project", "fixture")

@@ -154,11 +154,17 @@ func (s *Store) dreamNotes(ctx context.Context, at time.Time, filter string) ([]
 	}
 	notes := make([]dream.Note, 0, len(rows))
 	for _, r := range rows {
-		notes = append(notes, dream.Note{ID: r.ID, Sender: r.Sender, Project: r.Project, Kind: r.Kind,
-			Text:    sourceBody(MemoryHit{Memory: r.Memory, Summary: r.Summary, Details: r.Details}),
-			Outcome: r.Outcome, Open: r.Open, Pinned: r.Pinned, Created: r.CreatedAt, Updated: r.UpdatedAt})
+		notes = append(notes, r.ReviewNote(r.Sender))
 	}
 	return notes, nil
+}
+
+// ReviewNote produces the exact source used to compute a one-off
+// fingerprint. The operator can inspect the same text through the CLI.
+func (r MemoryRow) ReviewNote(sender string) dream.Note {
+	return dream.Note{ID: r.ID, Sender: sender, Project: r.Project, Kind: r.Kind,
+		Text:    sourceBody(MemoryHit{Memory: r.Memory, Summary: r.Summary, Details: r.Details}),
+		Outcome: r.Outcome, Open: r.Open, Pinned: r.Pinned, Created: r.CreatedAt, Updated: r.UpdatedAt}
 }
 
 type storedPage struct {

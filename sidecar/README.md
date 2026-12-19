@@ -2,6 +2,8 @@
 
 The SwiftUI menu-bar app uses Rill’s REST API. Press ⌥Space or click the droplet. Write a note, optionally set a default project in Settings and press ⌘↵. Search with automatic ranking, keywords or an exact string. Open a record to read its full text, pin it or forget it. New notes can be corrected. Older records retain their original fields and wording.
 
+In automatic search, expand an interpretation to read the full claim and open a supporting, contrary or earlier note. Check warnings about weak matches and unresolved conflicts before relying on a result. Keyword and exact searches retrieve originals directly.
+
 ## Build on macOS
 
 Use macOS 13 or later and a Swift 5.9 or newer toolchain with the macOS SDK.
