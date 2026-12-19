@@ -148,7 +148,7 @@ func (s *Store) dreamNotes(ctx context.Context, at time.Time, filter string) ([]
 		MemoryRow
 		Sender string `json:"sender"`
 	}
-	stmt := `SELECT id, origin.sender AS sender, project, kind, body AS memory, summary, details, open, pinned, outcome, created_at, updated_at FROM memory WHERE ` + currentAt(at) + ` AND kind != 'rule'` + filter + s.filter.Memory("") + ` ORDER BY updated_at ASC, id ASC;`
+	stmt := `SELECT id, origin.sender AS sender, project, kind, body AS memory, summary, details, open, pinned, outcome, created_at, updated_at FROM memory WHERE ` + currentAt(at) + ` AND kind != 'rule'` + filter + ` ORDER BY updated_at ASC, id ASC;`
 	if err := s.db.First(ctx, stmt, &rows); err != nil {
 		return nil, err
 	}

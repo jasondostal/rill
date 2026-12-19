@@ -89,8 +89,8 @@ func (s *Store) recallRoots(ctx context.Context, query string, seeds []MemoryHit
 	stmt := fmt.Sprintf(`LET $phrase = %s;
         SELECT id,name,aliases,mention_count FROM %s WHERE merged_into IS NONE AND
         (string::contains($phrase,string::lowercase(name)) OR
-          array::any(aliases, |$a| string::contains($phrase,string::lowercase($a))))%s
-        ORDER BY mention_count ASC, id ASC;`, EscapeStr(strings.ToLower(query)), strings.Join(tables, ","), s.filter.Entity(""))
+          array::any(aliases, |$a| string::contains($phrase,string::lowercase($a))))
+        ORDER BY mention_count ASC, id ASC;`, EscapeStr(strings.ToLower(query)), strings.Join(tables, ","))
 	if err := s.db.First(ctx, stmt, &named); err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func (s *Store) recallRoots(ctx context.Context, query string, seeds []MemoryHit
 		Degree int    `json:"degree"`
 	}
 	if err := s.db.First(ctx, `SELECT in AS memory_id, out AS entity_id, out.mention_count AS degree
-        FROM mentions WHERE in IN `+literals+` AND out.merged_into IS NONE`+s.filter.Entity("out.")+` ORDER BY degree ASC, entity_id ASC, memory_id ASC;`, &rows); err != nil {
+        FROM mentions WHERE in IN `+literals+` AND out.merged_into IS NONE ORDER BY degree ASC, entity_id ASC, memory_id ASC;`, &rows); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
@@ -156,17 +156,13 @@ func (s *Store) expandRoots(ctx context.Context, q RecallQuery, roots []graphPat
 		return nil, err
 	}
 	var edges []struct{ ID, In, Out, Predicate string }
-	source := "(source IS NONE OR (" + q.where("source.") + "))"
-	if s.filter != nil {
-		source = q.where("source.") + s.filter.Endpoints()
-	}
 	stmt := fmt.Sprintf(`SELECT id, in, out, weight, predicate FROM %s
         WHERE (in IN %[2]s OR out IN %[2]s)
           AND valid_from <= %[3]s AND (valid_until IS NONE OR valid_until > %[3]s)
-          AND %[4]s
+          AND (source IS NONE OR (%[4]s))
           AND in.merged_into IS NONE AND out.merged_into IS NONE
         ORDER BY weight DESC, id ASC LIMIT %[5]d;`,
-		strings.Join(AllEdgeTables, ","), literals, EscapeDatetime(at), source, maxPaths*2)
+		strings.Join(AllEdgeTables, ","), literals, EscapeDatetime(at), q.where("source."), maxPaths*2)
 	if err := s.db.First(ctx, stmt, &edges); err != nil {
 		return nil, err
 	}

@@ -38,7 +38,7 @@ func startupOnly(task string) bool {
 }
 
 func (s *Store) taskWhere(project string, at time.Time) string {
-	return RecallQuery{Project: project, filter: s.filter}.where("") + " AND kind != 'rule' AND " + currentAt(at)
+	return RecallQuery{Project: project}.where("") + " AND kind != 'rule' AND " + currentAt(at)
 }
 
 // Only local operations, even if explicit recall has a remote embedder.

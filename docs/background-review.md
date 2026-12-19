@@ -2,7 +2,7 @@
 
 A writer saves a single note. The original becomes searchable immediately. The optional background worker compares eligible notes with earlier evidence and proposes short claims with citations. An agent can inspect a claim, follow the relationship and read the original wording. Reading and writing work with the worker disabled.
 
-## Choose the right view
+## Choosing a query
 
 | Call | What it should answer |
 | --- | --- |
@@ -10,7 +10,7 @@ A writer saves a single note. The original becomes searchable immediately. The o
 | `orient(project="museum")` | What are we trying to accomplish, what is on hold, and what changed? |
 | `orient(task="Can we print the program?")` | Which evidence bears on this question? |
 | `recall(query="program approval", explain=true)` | Which original accounts and interpretations match, and how did they get here? |
-| `recall(query="exact wording", strategy="literal")` | Which visible originals contain this text? |
+| `recall(query="exact wording", strategy="literal")` | Which originals contain this text? |
 
 A blank session includes the configured owner if known, a reviewed introduction if available, current rules, general reminders that have reached their due date and any explicitly enabled recent project names. It leaves the agenda open. An undated commitment stays in the open list. A pin is a bookmark. Use a project briefing to see its ongoing work. Task searches can cross projects unless a project is supplied.
 
@@ -26,15 +26,11 @@ For an explicit version lookup, a later announcement about a different numbered 
 
 Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.
 
-## Limit retrieval on a mixed archive
+## Search and background processing
 
-An operator can mount a private JSON file read-only and set `RILL_RETRIEVAL_FILTER_FILE` to its path. For example, `["private studio", "hr"]` excludes those whole terms, ignoring ASCII case. A phrase also matches joined words or separators such as a dot, hyphen or underscore. Use 1 to 128 literal entries of up to 100 ASCII letters, digits and internal spaces each. Restart after changes. An unreadable or malformed configured file prevents startup. Leaving the variable unset preserves the full view.
+Rill uses one archive. The review policy determines which notes may go to the inference provider. An original outside that policy remains available to authorized readers through orientation, search, direct lookup and graph navigation. Document access and graph editing keep their usual permissions. A project or date supplied in a query still narrows that request.
 
-The service tests projects and record contents, including the original capture and its project, before ranking, limiting results or warming the local model. A direct ID, graph link, document lookup or explicit project cannot restore an excluded note. An edit or new capture containing an excluded term is rejected. Existing originals remain in the database. Remote embeddings are disabled. Background inference also requires the independent review policy below. Passing the retrieval filter grants no permission to send data.
-
-The entity browser requires a visible mention. Relationships require a visible source and endpoints. Entity popularity and dates reflect the full archive. Graph editing, combined cards, hand notes and version histories require a full view. Visible memories and documents remain editable. A locally approved digest may describe a global routing rule without including its original wording. When a matching rule has no current digest, the briefing directs the agent to the owner. Review any pre-existing published introductions and digests before enabling the filter.
-
-This is a search aid for an existing archive. It can miss unmarked material, confuse two meanings of a term, or leave indirect hints such as aliases. Use separate databases and credentials for different trust boundaries. Keep sensitive or uncertain material off external providers even when search returns it.
+An agent that reads a note can include it in that agent’s own model context. Connect only clients allowed to handle the contents of the archive. The review policy governs Rill’s background worker and cannot control how a separate client uses retrieved text.
 
 ## Prepare an introduction locally
 

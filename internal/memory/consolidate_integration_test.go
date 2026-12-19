@@ -25,6 +25,48 @@ func autoStore(t *testing.T) (*Store, *Store) {
 	return s, NewFreeform(db, nil)
 }
 
+func TestReviewEligibilityDoesNotLimitArchive(t *testing.T) {
+	s, _ := autoStore(t)
+	ctx := WithSource(verifiedWriter(t.Context()), Source{Channel: "mcp", Project: "studio"})
+	note, err := s.Capture(ctx, "Confidential Gallery plan. The skylight opens at dawn.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revised := "Confidential Gallery plan. The skylight opens at sunset."
+	if _, err = s.EditMemory(ctx, note.MemoryID, EditMemoryPatch{Memory: &revised}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.GetMemory(ctx, note.MemoryID); err != nil || m == nil || m.Memory != revised {
+		t.Fatalf("edited original: %+v %v", m, err)
+	}
+	original, err := s.Remember(ctx, RememberPayload{
+		Kind: KindFact, Author: "fixture", Project: "workshop", Summary: "Check the bulb.",
+		Entities: []EntityDecl{{Name: "Museum", Type: EntityProject, Aliases: []string{"Greenhouse"}}, {Name: "Torch", Type: EntityTool}},
+		Edges:    []EdgeDecl{{Subject: "Museum", SubjectType: EntityProject, Predicate: "uses", Object: "Torch", ObjectType: EntityTool}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if did, err := s.consolidateOnce(ctx); err != nil || did || s.DreamStatus().Local != 2 {
+		t.Fatalf("expected two local originals: %+v %v", s.DreamStatus(), err)
+	}
+	if brief, err := s.Orient(ctx, OrientQuery{Task: "skylight"}); err != nil || !strings.Contains(brief.Rendered, "sunset") {
+		t.Fatalf("task evidence: %+v %v", brief, err)
+	}
+	for query, id := range map[string]string{"skylight": note.MemoryID, "Greenhouse": original.MemoryID} {
+		r, err := s.Recall(ctx, RecallQuery{Query: query, Explain: true})
+		if err != nil || len(r.Memories) != 1 || r.Memories[0].ID != id || len(r.Findings) != 0 {
+			t.Fatalf("%s: %+v %v", query, r, err)
+		}
+		if query == "Greenhouse" && r.Trace.Candidates["graph"] != 1 {
+			t.Fatal("alias did not reach the original through the graph")
+		}
+	}
+	if entity, err := s.GetEntity(ctx, "Museum", EntityProject); err != nil || entity == nil || len(entity.Edges) != 1 || entity.Edges[0].Predicate != "uses" {
+		t.Fatalf("graph: %+v %v", entity, err)
+	}
+}
+
 func TestAutomaticReconciliation(t *testing.T) {
 	s, writer := autoStore(t)
 	ctx := t.Context()

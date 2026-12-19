@@ -68,11 +68,10 @@ type activityRow struct {
 }
 
 // Stats uses the same records for both breakdowns and the time series.
-// A filtered archive may require inspecting text to select these rows.
 func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	out := &StatsResult{Growth: map[string][]int{}}
 	var rows []activityRow
-	stmt := "SELECT created_at,kind,project FROM memory WHERE is_active = true" + s.filter.Memory("") + " ORDER BY created_at ASC;"
+	stmt := "SELECT created_at,kind,project FROM memory WHERE is_active = true ORDER BY created_at ASC;"
 	if err := s.db.First(ctx, stmt, &rows); err != nil {
 		return nil, fmt.Errorf("memory activity: %w", err)
 	}
@@ -113,19 +112,27 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	for i, t := range ValidEntityTypes {
 		entTables[i] = string(t)
 	}
-	entCounts, relations, err := s.graphStats(ctx, entTables)
+	entCounts, err := s.countTables(ctx, entTables, "merged_into IS NONE")
 	if err != nil {
-		return nil, fmt.Errorf("graph totals: %w", err)
+		return nil, fmt.Errorf("entity breakdown: %w", err)
 	}
-	out.KPIs.Relations = relations
 	for _, t := range ValidEntityTypes {
 		c := entCounts[string(t)]
 		out.EntityBreakdown = append(out.EntityBreakdown, CountItem{ID: string(t), Count: c})
 		out.KPIs.Entities += c
 	}
 
+	// ---- relations KPI (active semantic edges) ----
+	relCounts, err := s.countTables(ctx, relationTables, "valid_until IS NONE")
+	if err != nil {
+		return nil, fmt.Errorf("relations: %w", err)
+	}
+	for _, c := range relCounts {
+		out.KPIs.Relations += c
+	}
+
 	// ---- documents + sessions KPIs ----
-	docCounts, err := s.countTables(ctx, []string{"document"}, "is_active = true"+s.filter.Document())
+	docCounts, err := s.countTables(ctx, []string{"document"}, "is_active = true")
 	if err != nil {
 		return nil, fmt.Errorf("documents: %w", err)
 	}
@@ -144,48 +151,6 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	out.Recent = recent
 
 	return out, nil
-}
-
-// Resolve eligible IDs once per request. Traversing all source and
-// endpoint fields on every edge is expensive on a well-connected graph.
-func (s *Store) graphStats(ctx context.Context, tables []string) (map[string]int, int, error) {
-	setup, condition := s.entityVisibility()
-	nodes := strings.Join(tables, ",") + " WHERE merged_into IS NONE" + condition
-	edges := "valid_until IS NONE"
-	if s.filter != nil {
-		setup += "LET $nodes = (SELECT VALUE id FROM " + nodes + ");"
-		nodes = "$nodes"
-		edges += " AND source IN $sources AND in IN $nodes AND out IN $nodes" + s.filter.EdgeText()
-	}
-	query := setup + "SELECT meta::tb(id) AS name, count() AS n FROM " + nodes + " GROUP BY name;" +
-		"SELECT count() AS n FROM " + strings.Join(relationTables, ",") + " WHERE " + edges + " GROUP ALL;"
-	res, err := s.db.SQL(ctx, query, true)
-	if err != nil {
-		return nil, 0, err
-	}
-	if len(res) < 2 {
-		return nil, 0, fmt.Errorf("incomplete graph counts")
-	}
-	var groups []struct {
-		Name string
-		N    int
-	}
-	if err = json.Unmarshal(res[len(res)-2].Result, &groups); err != nil {
-		return nil, 0, err
-	}
-	counts := map[string]int{}
-	for _, r := range groups {
-		counts[r.Name] = r.N
-	}
-	var totals []struct{ N int }
-	if err = json.Unmarshal(res[len(res)-1].Result, &totals); err != nil {
-		return nil, 0, err
-	}
-	n := 0
-	for _, r := range totals {
-		n += r.N
-	}
-	return counts, n, nil
 }
 
 // The visible time window carries forward counts from earlier days.

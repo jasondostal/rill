@@ -214,7 +214,7 @@ func (s *Store) writeProjects(ctx context.Context, b *strings.Builder, at time.T
 	names, _ := json.Marshal(s.auto.policy.Projects)
 	stmt := fmt.Sprintf(`SELECT project,time::max(created_at) AS latest FROM memory
         WHERE project IN %s AND kind != 'rule' AND created_at >= %s AND %s
-        GROUP BY project ORDER BY latest DESC, project ASC LIMIT 4;`, names, EscapeDatetime(orientRecencyCutoff()), currentAt(at)+s.filter.Memory(""))
+        GROUP BY project ORDER BY latest DESC, project ASC LIMIT 4;`, names, EscapeDatetime(orientRecencyCutoff()), currentAt(at))
 	var rows []struct {
 		Project string
 		Latest  time.Time

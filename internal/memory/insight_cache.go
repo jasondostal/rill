@@ -34,7 +34,7 @@ func (s *Store) insights(ctx context.Context, project string, all bool) ([]insig
 	}
 	pages, filter := reviewScope(project, all)
 	sql := "SELECT id,hidden FROM dream_page WHERE " + pages + " ORDER BY id;" +
-		"SELECT id, updated_at FROM memory WHERE " + currentAt(now()) + " AND kind != 'rule'" + filter + s.filter.Memory("") + " ORDER BY id;"
+		"SELECT id, updated_at FROM memory WHERE " + currentAt(now()) + " AND kind != 'rule'" + filter + " ORDER BY id;"
 	data, err := s.db.SQL(ctx, sql, true)
 	if err != nil {
 		return nil, err

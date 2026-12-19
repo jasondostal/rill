@@ -44,19 +44,11 @@ func newRestHandler(authMgr *auth.Manager, database *db.DB, memStore *memory.Sto
 	h.mux.HandleFunc("POST /api/orient/regen", h.handleOrientRegen)
 	h.mux.HandleFunc("GET /api/entities", h.handleListEntities)
 	h.mux.HandleFunc("GET /api/entity/{type}/{slug}", h.handleGetEntity)
-	graphWrite := func(handler http.HandlerFunc) http.HandlerFunc {
-		if !memStore.Filtered() {
-			return handler
-		}
-		return func(w http.ResponseWriter, _ *http.Request) {
-			writeForbidden(w, "graph editing requires a complete view of this archive")
-		}
-	}
-	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/hand_notes", graphWrite(h.handleEditHandNotes))
-	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/promote", graphWrite(h.handlePromote))
-	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/demote", graphWrite(h.handleDemote))
-	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/merge", graphWrite(h.handleMergeEntity))
-	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/version", graphWrite(h.handleSetVersion))
+	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/hand_notes", h.handleEditHandNotes)
+	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/promote", h.handlePromote)
+	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/demote", h.handleDemote)
+	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/merge", h.handleMergeEntity)
+	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/version", h.handleSetVersion)
 	h.mux.HandleFunc("GET /api/stats", h.handleStats)
 	h.mux.HandleFunc("GET /api/settings", h.handleGetSettings)
 	h.mux.HandleFunc("PATCH /api/settings", h.handleUpdateSetting)
@@ -65,8 +57,8 @@ func newRestHandler(authMgr *auth.Manager, database *db.DB, memStore *memory.Sto
 	h.mux.HandleFunc("PATCH /api/memory/{id}", h.handleEditMemory)
 	h.mux.HandleFunc("DELETE /api/memory/{id}", h.handleForget)
 	h.mux.HandleFunc("POST /api/recall", h.handleRecall)
-	h.mux.HandleFunc("POST /api/edge", graphWrite(h.handleAddEdge))
-	h.mux.HandleFunc("POST /api/edge/{id}/close", graphWrite(h.handleCloseEdge))
+	h.mux.HandleFunc("POST /api/edge", h.handleAddEdge)
+	h.mux.HandleFunc("POST /api/edge/{id}/close", h.handleCloseEdge)
 
 	if memStore.Freeform() {
 		h.mux.HandleFunc("POST /api/orient", h.handleOrient)

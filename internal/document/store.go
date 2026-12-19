@@ -9,7 +9,6 @@ import (
 
 	"github.com/jasondostal/rill/internal/db"
 	"github.com/jasondostal/rill/internal/memory"
-	"github.com/jasondostal/rill/internal/visibility"
 )
 
 // maxDocBytes is the per-document content ceiling. It sits safely under the
@@ -34,12 +33,8 @@ func maxDocBytes() int {
 // never gets inlined into a SQL string. Documents need no embedder — they never
 // enter the vector pipeline.
 type Store struct {
-	filter *visibility.Filter
-	db     *db.DB
+	db *db.DB
 }
-
-// WithFilter applies the same deployment boundary as memory search.
-func (s *Store) WithFilter(f *visibility.Filter) *Store { s.filter = f; return s }
 
 // New builds a Store from a SurrealDB handle.
 func New(database *db.DB) *Store { return &Store{db: database} }
@@ -50,9 +45,6 @@ func (s *Store) Ping(ctx context.Context) error { return s.db.Ping(ctx) }
 // Put creates a new document (ID empty) or updates an existing one (ID set).
 // Updating a non-existent id is a not-found error — create has no id.
 func (s *Store) Put(ctx context.Context, in PutInput) (*Document, error) {
-	if s.filter.Excludes(in.Project, in.Author, in.Title, in.Content, in.Source, in.DocType) {
-		return nil, errs("outside the scope of this server")
-	}
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
@@ -211,7 +203,7 @@ func (s *Store) Get(ctx context.Context, id string) (*Document, error) {
 		return nil, err
 	}
 	rows, err := s.db.QueryRecord(ctx,
-		"SELECT title, content, doc_type, project, source, author, is_active, created_at, updated_at FROM %s WHERE is_active = true"+s.filter.Document(),
+		"SELECT title, content, doc_type, project, source, author, is_active, created_at, updated_at FROM %s WHERE is_active = true",
 		docID, nil)
 	if err != nil {
 		return nil, err
@@ -235,7 +227,7 @@ func (s *Store) Get(ctx context.Context, id string) (*Document, error) {
 	}
 
 	erows, err := s.db.QueryRecord(ctx,
-		"SELECT out.id AS id, out.name AS name, meta::tb(out) AS type FROM doc_about WHERE in = %s"+s.filter.Entity("out."),
+		"SELECT out.id AS id, out.name AS name, meta::tb(out) AS type FROM doc_about WHERE in = %s",
 		docID, nil)
 	if err != nil {
 		return nil, err
@@ -256,7 +248,7 @@ func (s *Store) List(ctx context.Context, q ListQuery) ([]DocRow, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	where := []string{"is_active = true" + s.filter.Document()}
+	where := []string{"is_active = true"}
 	vars := map[string]any{}
 	if q.Project != "" {
 		where = append(where, "project = $project")
@@ -275,7 +267,7 @@ func (s *Store) List(ctx context.Context, q ListQuery) ([]DocRow, error) {
 			return nil, err
 		}
 		// Entity id is validated (allowlisted table + safe chars), safe to inline.
-		where = append(where, fmt.Sprintf("id IN (SELECT VALUE in FROM doc_about WHERE out = %s%s)", q.Entity, s.filter.Entity("out.")))
+		where = append(where, fmt.Sprintf("id IN (SELECT VALUE in FROM doc_about WHERE out = %s)", q.Entity))
 	}
 	query := fmt.Sprintf("SELECT id, title, doc_type, project, source, created_at, updated_at FROM document WHERE %s ORDER BY created_at DESC LIMIT %d",
 		strings.Join(where, " AND "), limit)
@@ -319,7 +311,7 @@ func (s *Store) Restore(ctx context.Context, id string) (*Document, error) {
 		return nil, err
 	}
 	// Existence check that bypasses the is_active = true filter Get applies.
-	rows, err := s.db.QueryRecord(ctx, "SELECT is_active FROM %s WHERE true"+s.filter.Document(), docID, nil)
+	rows, err := s.db.QueryRecord(ctx, "SELECT is_active FROM %s", docID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +380,7 @@ func (s *Store) resolveEntity(ctx context.Context, e EntityAssoc) (string, error
 		if err := validateEntityRecordID(name); err != nil {
 			return "", err
 		}
-		rows, err := s.db.QueryRecord(ctx, "SELECT id FROM %s WHERE true"+s.filter.Entity(""), name, nil)
+		rows, err := s.db.QueryRecord(ctx, "SELECT id FROM %s", name, nil)
 		if err != nil {
 			return "", err
 		}
@@ -401,7 +393,7 @@ func (s *Store) resolveEntity(ctx context.Context, e EntityAssoc) (string, error
 	// is validated by PutInput.Validate (closed set), so it's safe to inline.
 	table := string(e.Type)
 	rows, err := s.db.Query(ctx,
-		fmt.Sprintf("SELECT id FROM %s WHERE (string::lowercase(name) = string::lowercase($n) OR $n IN aliases)%s LIMIT 1", table, s.filter.Entity("")),
+		fmt.Sprintf("SELECT id FROM %s WHERE string::lowercase(name) = string::lowercase($n) OR $n IN aliases LIMIT 1", table),
 		map[string]any{"n": name})
 	if err != nil {
 		return "", err
