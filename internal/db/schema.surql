@@ -85,6 +85,7 @@ DEFINE FIELD IF NOT EXISTS inputs ON dream_run TYPE array<object> READONLY;
 DEFINE FIELD IF NOT EXISTS inputs.*.memory_id ON dream_run TYPE string;
 DEFINE FIELD IF NOT EXISTS inputs.*.same_text_as ON dream_run TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS inputs.*.revision ON dream_run TYPE string;
+DEFINE FIELD IF NOT EXISTS inputs.*.rule ON dream_run TYPE option<bool>;
 
 DEFINE TABLE IF NOT EXISTS dream_output SCHEMAFULL;
 DEFINE FIELD IF NOT EXISTS model ON dream_output TYPE string READONLY;

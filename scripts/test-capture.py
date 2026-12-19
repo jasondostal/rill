@@ -346,7 +346,8 @@ def smoke(binary, host, token, options):
     assert "Check again" not in cli("orient")
     call("edit_memory", {**saved, "outcome": "Verified"})
     assert not call("get_memory", saved)["open"]
-    assert "Verified" in cli("orient")
+    assert "Verified" not in cli("orient")
+    assert call("get_memory", saved)["outcome"] == "Verified"
     print("CLI, correction, snoozing and closing a follow-up passed.")
 
     # Emulate an offline agent with transparent, synthetic inputs. The agent

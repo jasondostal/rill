@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jasondostal/rill/internal/settings"
 )
 
 // brief combines prepared interpretations and current evidence without
@@ -15,6 +17,7 @@ import (
 // A project filter is exact for notes, with global rules still in force.
 func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error) {
 	q.Task = strings.TrimSpace(q.Task)
+	q.Project = strings.TrimSpace(q.Project)
 	if utf8.RuneCountInString(q.Task) > 2000 {
 		return nil, errs("task exceeds 2000 characters")
 	}
@@ -62,35 +65,54 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		limit               int
 	}{
 		{"Due", "open = true AND due_at != NONE AND due_at <= " + EscapeDatetime(at), "due_at ASC", 5},
-		{"Open", "open = true AND due_at IS NONE", "updated_at DESC", 4},
-		{"Pinned", "open != true AND pinned = true", "updated_at DESC", 4},
-		{recentTitle, recentWhere, "updated_at DESC", 6},
+		{"Open", "open = true AND due_at IS NONE AND (pinned = true OR updated_at >= " + EscapeDatetime(orientRecencyCutoff()) + ")", "updated_at DESC", 4},
+		{"Pinned", "open != true AND pinned = true", "updated_at DESC", 3},
+		{recentTitle, recentWhere, "updated_at DESC, id DESC", 3},
 	}
-	if task != nil {
-		sections = sections[:len(sections)-1] // task replaces only the generic recent list
+	// A new session has no inferred task. A pin is a bookmark and an
+	// undated commitment belongs in its own list. An explicit task already
+	// searches those sources. Only an explicit project asks for a feed.
+	switch {
+	case task != nil:
+		sections = nil
+	case q.Project == "":
+		sections = sections[:1]
 	}
 	// One round trip for the rules and the small, independent note lists.
 	var sql strings.Builder
-	sql.WriteString(activeRulesSQL(q.Project))
+	ruleFilter := "project IS NONE"
+	if q.Project != "" {
+		ruleFilter = "(project IS NONE OR project = " + EscapeStr(q.Project) + ")"
+	}
+	fmt.Fprintf(&sql, "SELECT id, summary AS content, project, created_at FROM memory WHERE %s AND kind = 'rule' AND %s ORDER BY created_at DESC, id ASC;", currentAt(at), ruleFilter)
+	sql.WriteString(briefOwnerSQL(settings.Get().OwnerEntity()))
 	for _, section := range sections {
 		fmt.Fprintf(&sql, `SELECT id, body AS memory, summary, kind, project, author, open, due_at, updated_at, outcome
-            FROM memory WHERE is_active = true AND kind != 'rule' %s AND %s
-            ORDER BY %s LIMIT %d;`, filter, section.where, section.order, section.limit+1)
+            FROM memory WHERE %s AND kind != 'rule' %s AND %s
+            ORDER BY %s LIMIT %d;`, currentAt(at), filter, section.where, section.order, section.limit+1)
 	}
 	parts, err := s.db.SQL(ctx, sql.String(), true)
 	if err != nil {
 		return nil, err
 	}
-	if len(parts) != len(sections)+1 {
+	if len(parts) != len(sections)+2 {
 		return nil, fmt.Errorf("incomplete briefing result")
 	}
 	var rules []ruleRow
 	if err := json.Unmarshal(parts[0].Result, &rules); err != nil {
 		return nil, err
 	}
+	var owners []string
+	if err := json.Unmarshal(parts[1].Result, &owners); err != nil {
+		return nil, err
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", scope)
-	writeRules(&b, rules, 200)
+	fmt.Fprintf(&b, "# %s\n", oneLiner(scope))
+	if len(owners) == 1 && owners[0] != "" {
+		fmt.Fprintf(&b, "Working with %s.\n", truncateForOrient(owners[0], 100))
+	}
+	b.WriteByte('\n')
+	writeSessionRules(&b, rules, evidence)
 	var taskText string
 	if task != nil {
 		result := <-task
@@ -104,7 +126,7 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 	b.WriteString(taskText)
 	for i, section := range sections {
 		var rows []MemoryRow
-		if err := json.Unmarshal(parts[i+1].Result, &rows); err != nil {
+		if err := json.Unmarshal(parts[i+2].Result, &rows); err != nil {
 			return nil, err
 		}
 		if len(rows) == 0 {
@@ -131,5 +153,52 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		}
 		b.WriteString("\n")
 	}
+	if q.Project == "" && task == nil {
+		b.WriteString("No task selected. Use orient with a project to resume work, or with a task to find evidence.\n")
+	}
 	return &OrientResult{Scope: scope, Rendered: b.String(), RenderedAt: at}, nil
+}
+
+// Never pick the most mentioned person, or send a private biography.
+// With no explicit owner, only a single promoted person is unambiguous.
+func briefOwnerSQL(id string) string {
+	if id == "" {
+		return "SELECT VALUE name FROM person WHERE promoted = true AND merged_into IS NONE LIMIT 2;"
+	}
+	if !strings.HasPrefix(id, "person:") || safeRecordID(id) != nil {
+		return "RETURN [];"
+	}
+	return "SELECT VALUE name FROM " + id + " WHERE merged_into IS NONE;"
+}
+
+// The text of an operator-reviewed digest covers only the exact cited
+// revisions. A stale review must restore all original headlines immediately.
+func writeSessionRules(b *strings.Builder, rules []ruleRow, e publishedEvidence) {
+	current := map[string]bool{}
+	for _, r := range rules {
+		current[r.ID] = true
+	}
+	var combined []ruleRow
+	for _, f := range e.findings {
+		if f.Section != "rule_digest" {
+			continue
+		}
+		ok := true
+		for _, id := range f.Sources {
+			ok = ok && current[id]
+		}
+		if !ok {
+			continue
+		}
+		combined = append(combined, ruleRow{Content: f.Text})
+		for _, id := range f.Sources {
+			delete(current, id)
+		}
+	}
+	for _, r := range rules {
+		if current[r.ID] {
+			combined = append(combined, r)
+		}
+	}
+	writeRules(b, combined, 512)
 }

@@ -19,9 +19,13 @@ import (
 
 func dreamPath(id string) string { return "/api/dreams/" + url.PathEscape(id) }
 
-func prepareDream(ctx context.Context, c *restClient, project string) (json.RawMessage, error) {
+func prepareDream(ctx context.Context, c *restClient, project string, sources []string) (json.RawMessage, error) {
 	var packet json.RawMessage
-	err := c.post(ctx, "/api/dreams/prepare", map[string]string{"project": project}, &packet)
+	params := map[string]any{"project": project}
+	if len(sources) > 0 {
+		params["sources"] = sources
+	}
+	err := c.post(ctx, "/api/dreams/prepare", params, &packet)
 	return packet, err
 }
 
@@ -41,16 +45,19 @@ func dreamCmd() *cobra.Command {
 	var project string
 	root.PersistentFlags().StringVar(&project, "project", "", "Focus on one project (default: unscoped notes)")
 	root.AddCommand(replayCmd(&project), inspectDreamCmd())
-	root.AddCommand(&cobra.Command{
+	var sources []string
+	prepare := &cobra.Command{
 		Use: "prepare", Short: "Snapshot evidence for an offline agent", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			packet, err := prepareDream(cmd.Context(), newRESTClient(), project)
+			packet, err := prepareDream(cmd.Context(), newRESTClient(), project, sources)
 			if err != nil {
 				return err
 			}
 			return writeJSON(cmd.OutOrStdout(), packet)
 		},
-	}, &cobra.Command{
+	}
+	prepare.Flags().StringArrayVar(&sources, "source", nil, "Select only these current memory IDs, including structured history (repeatable)")
+	root.AddCommand(prepare, &cobra.Command{
 		Use: "submit <run-id>", Short: "Save the JSON draft from stdin for review", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			data, err := io.ReadAll(cmd.InOrStdin())
@@ -70,7 +77,7 @@ func dreamCmd() *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client := newRESTClient()
-			packet, err := prepareDream(cmd.Context(), client, project)
+			packet, err := prepareDream(cmd.Context(), client, project, nil)
 			if err != nil {
 				return err
 			}
@@ -157,6 +164,9 @@ func reviewEvidence(ctx context.Context, out io.Writer, client *restClient, revi
 		}
 		if n.ID != id || !n.IsActive || n.UpdatedAt.UTC().Format(time.RFC3339Nano) != versions[id] {
 			return n, fmt.Errorf("evidence changed for %s, prepare a new run", id)
+		}
+		if n.Memory == "" {
+			n.Memory = strings.TrimSpace(n.Summary + "\n\n" + n.Details)
 		}
 		notes[id] = n
 		return n, nil

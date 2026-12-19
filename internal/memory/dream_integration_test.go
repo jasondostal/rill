@@ -339,7 +339,7 @@ func TestDreamAbstentionAndIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	brief, err := s.Orient(ctx, OrientQuery{})
-	if err != nil || !strings.Contains(brief.Rendered, "A pinned reminder") || !strings.Contains(brief.Rendered, "An open task") || strings.Contains(brief.Rendered, "snoozed note") || strings.Contains(brief.Rendered, "mundane observation") {
+	if err != nil || !strings.Contains(brief.Rendered, "New information") || strings.Contains(brief.Rendered, "A pinned reminder") || strings.Contains(brief.Rendered, "An open task") || strings.Contains(brief.Rendered, "snoozed note") || strings.Contains(brief.Rendered, "mundane observation") {
 		t.Fatalf("deliberate state %+v %v", brief, err)
 	}
 	p, err = s.PrepareDream(ctx, "")
@@ -353,8 +353,14 @@ func TestDreamAbstentionAndIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	brief, err = s.Orient(ctx, OrientQuery{})
-	if err != nil || strings.Contains(brief.Rendered, "New information") || !strings.Contains(brief.Rendered, "mundane observation") {
+	if err != nil || strings.Contains(brief.Rendered, "New information") || strings.Contains(brief.Rendered, "mundane observation") {
 		t.Fatalf("abstention: %+v %v", brief, err)
+	}
+	for _, subject := range []string{"pinned reminder", "open task", "mundane observation"} {
+		brief, err = s.Orient(ctx, OrientQuery{Task: subject})
+		if err != nil || !strings.Contains(brief.Rendered, subject) {
+			t.Errorf("missing deliberate lookup: %v %+v", err, brief)
+		}
 	}
 }
 

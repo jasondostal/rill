@@ -71,7 +71,7 @@
     </div>
   </PageHeader>
   <p class="muted-small intro">
-    See the briefing agents receive. Add a task to find relevant notes, or leave it blank for recent work.
+    Start with shared context. Select a project to resume it, or describe a task to see supporting notes.
   </p>
   <form class="actions task" onsubmit={(e) => { e.preventDefault(); load(); }}>
     <input aria-label="Task" placeholder="What are you working on?" maxlength="2000" bind:value={task} />

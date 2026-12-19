@@ -20,17 +20,19 @@ var dreamInstructions = discoveryInstructions + `Return one JSON object with mod
 
 type DreamInput struct {
 	MemoryID   string `json:"memory_id"`
+	Rule       bool   `json:"rule,omitempty"`
 	Revision   string `json:"revision"`
 	SameTextAs string `json:"same_text_as,omitempty"`
 }
 
 type evidenceKey struct {
 	text, project, outcome, due string
+	rule                        bool
 	open, pinned                bool
 }
 
 func snapshotInput(row MemoryRow, seen map[evidenceKey]string) DreamInput {
-	key := evidenceKey{text: row.Memory, project: row.Project, outcome: row.Outcome, open: row.Open, pinned: row.Pinned}
+	key := evidenceKey{rule: row.Kind == string(KindRule), text: row.Memory, project: row.Project, outcome: row.Outcome, open: row.Open, pinned: row.Pinned}
 	if row.DueAt != nil {
 		key.due = row.DueAt.UTC().Format(time.RFC3339Nano)
 	}
@@ -38,7 +40,7 @@ func snapshotInput(row MemoryRow, seen map[evidenceKey]string) DreamInput {
 	if duplicate == "" {
 		seen[key] = row.ID
 	}
-	return DreamInput{MemoryID: row.ID, Revision: row.UpdatedAt.UTC().Format(time.RFC3339Nano), SameTextAs: duplicate}
+	return DreamInput{Rule: key.rule, MemoryID: row.ID, Revision: row.UpdatedAt.UTC().Format(time.RFC3339Nano), SameTextAs: duplicate}
 }
 
 type DreamRun struct {
@@ -95,18 +97,39 @@ func dreamSections(project string) []string {
 	return projectSections
 }
 
-// A global dream uses unscoped notes. Crossing into another project's raw
-// history requires a separate run. Follow-ups with a future due date stay out.
+// This predicate is shared by automatic processing, manual reviews and
+// briefings. Explicit recall can still return history.
+func currentAt(at time.Time) string {
+	t := EscapeDatetime(at)
+	return "is_active = true AND (valid_from IS NONE OR valid_from <= " + t +
+		") AND (valid_until IS NONE OR valid_until > " + t +
+		") AND (open != true OR due_at IS NONE OR due_at <= " + t + ")"
+}
+
 func dreamFilter(project string, at time.Time) string {
 	scope := "project IS NONE"
 	if project != "" {
 		scope = "project = " + EscapeStr(project)
 	}
-	return "is_active = true AND origin != NONE AND " + scope +
-		" AND (open != true OR due_at IS NONE OR due_at <= " + EscapeDatetime(at) + ")"
+	return currentAt(at) + " AND " + scope
 }
 
+// Ordinary offline review never silently expands its input to older records.
 func (s *Store) PrepareDream(ctx context.Context, project string) (*DreamPacket, error) {
+	return s.prepareDream(ctx, project, nil)
+}
+
+// PrepareSelectedDream allows an operator to curate a standing profile or a
+// project brief from an exact set of current sources, including legacy ones.
+// No graph expansion and no other projects. Empty selections fail closed.
+func (s *Store) PrepareSelectedDream(ctx context.Context, project string, ids []string) (*DreamPacket, error) {
+	if len(ids) == 0 || len(ids) > 500 {
+		return nil, errs("select between 1 and 500 distinct memory IDs")
+	}
+	return s.prepareDream(ctx, project, ids)
+}
+
+func (s *Store) prepareDream(ctx context.Context, project string, ids []string) (*DreamPacket, error) {
 	if !s.Freeform() {
 		return nil, errs("dreaming requires free-form capture")
 	}
@@ -115,18 +138,43 @@ func (s *Store) PrepareDream(ctx context.Context, project string) (*DreamPacket,
 		DreamRun:     DreamRun{ID: "dream_run:r" + rand.Text(), Project: project, Cutoff: at, PromptVersion: dreamPromptVersion, Inputs: []DreamInput{}},
 		Instructions: dreamInstructions, Sections: dreamSections(project), Notes: []MemoryRow{},
 	}
+	where := dreamFilter(project, at)
+	if len(ids) == 0 {
+		where += " AND origin != NONE"
+	} else {
+		for _, id := range ids {
+			if !strings.HasPrefix(id, "memory:") {
+				return nil, errs("expected memory IDs")
+			}
+		}
+		refs, err := recallIDs(ids)
+		if err != nil {
+			return nil, err
+		}
+		where += " AND id IN " + refs
+		p.PromptVersion += "-selected"
+	}
 	// The manifest, not an estimated time range, defines the snapshot.
-	stmt := `SELECT id, body AS memory, origin, origin.channel AS source, kind, author, project,
+	stmt := `SELECT id, body AS memory, summary, details, origin, origin.channel AS source, kind, author, project,
         pinned, open, due_at, outcome, is_active, created_at, updated_at FROM memory WHERE ` +
-		dreamFilter(project, at) + " AND updated_at <= " + EscapeDatetime(at) + " ORDER BY updated_at ASC, id ASC;"
+		where + " AND updated_at <= " + EscapeDatetime(at) + " ORDER BY updated_at ASC, id ASC;"
 	if err := s.db.First(ctx, stmt, &p.Notes); err != nil {
 		return nil, err
+	}
+	if len(ids) > 0 && len(p.Notes) != len(ids) {
+		return nil, errs("select distinct current memories in this scope")
 	}
 	// Keep every revision in the manifest for invalidation. Identical
 	// submissions get one voice in the packet and in citation validation.
 	seen := map[evidenceKey]string{}
 	notes := p.Notes[:0]
+	hasRules := false
 	for _, m := range p.Notes {
+		if m.Memory == "" {
+			m.Memory = sourceBody(MemoryHit{Summary: m.Summary, Details: m.Details})
+			m.Summary, m.Details = "", ""
+		}
+		hasRules = hasRules || m.Kind == string(KindRule)
 		input := snapshotInput(m, seen)
 		p.Inputs = append(p.Inputs, input)
 		if input.SameTextAs == "" {
@@ -134,12 +182,16 @@ func (s *Store) PrepareDream(ctx context.Context, project string) (*DreamPacket,
 		}
 	}
 	p.Notes = notes
+	if hasRules {
+		p.Sections = append(p.Sections[:len(p.Sections):len(p.Sections)], "rule_digest")
+		p.Instructions += " A rule_digest is a concise report of selected standing rules only. Preserve all conditions and restrictions. It replaces those headlines on administrator publication."
+	}
 	inputs, err := json.Marshal(p.Inputs)
 	if err != nil {
 		return nil, err
 	}
 	_, err = s.db.SQL(ctx, fmt.Sprintf("CREATE %s SET project = %s, cutoff = %s, prompt_version = %s, inputs = %s RETURN NONE;",
-		p.ID, EscapeStr(project), EscapeDatetime(at), EscapeStr(dreamPromptVersion), inputs), true)
+		p.ID, EscapeStr(project), EscapeDatetime(at), EscapeStr(p.PromptVersion), inputs), true)
 	if err != nil {
 		return nil, err
 	}
@@ -153,11 +205,15 @@ func (r *DreamRun) validate(output DreamOutput) error {
 	if output.CostUSD != nil && *output.CostUSD < 0 {
 		return errs("cost_usd cannot be negative")
 	}
+	rules := map[string]bool{}
 	allowed := map[string]bool{}
 	for _, in := range r.Inputs {
 		allowed[in.MemoryID] = in.SameTextAs == ""
+		if in.Rule {
+			rules[in.MemoryID] = true
+		}
 	}
-	sections := map[string]bool{}
+	sections := map[string]bool{"rule_digest": len(rules) > 0}
 	for _, name := range dreamSections(r.Project) {
 		sections[name] = true
 	}
@@ -167,6 +223,16 @@ func (r *DreamRun) validate(output DreamOutput) error {
 		}
 		if strings.TrimSpace(f.Scope) == "" {
 			return errs("finding %d needs a scope", i)
+		}
+		if f.Section == "rule_digest" {
+			if f.Kind != "report" || f.hasComparison() || len([]rune(f.Text)) > 512 {
+				return errs("a rule digest requires a short report of rules only")
+			}
+			for _, id := range f.Sources {
+				if !rules[id] {
+					return errs("a rule digest may only cite rules")
+				}
+			}
 		}
 		switch f.Kind {
 		case "report", "correction", "change", "conflict":
@@ -216,7 +282,15 @@ func (s *Store) loadRun(ctx context.Context, id string) (*DreamRun, error) {
 // When the manifest is current, also return eligible notes outside the run.
 func (s *Store) reviewInputs(ctx context.Context, r *DreamRun) (map[string]time.Time, bool, error) {
 	var rows []MemoryRow
-	if err := s.db.First(ctx, "SELECT id, updated_at FROM memory WHERE "+dreamFilter(r.Project, now())+";", &rows); err != nil {
+	where := dreamFilter(r.Project, now())
+	if strings.HasSuffix(r.PromptVersion, "-selected") {
+		// A selection describes only these records. Other notes are not
+		// evidence that this manually curated subset changed.
+		where += " AND type::string(id) IN " + r.ID + ".inputs.*.memory_id"
+	} else {
+		where += " AND origin != NONE"
+	}
+	if err := s.db.First(ctx, "SELECT id, updated_at FROM memory WHERE "+where+";", &rows); err != nil {
 		return nil, false, err
 	}
 	live := make(map[string]time.Time, len(rows))

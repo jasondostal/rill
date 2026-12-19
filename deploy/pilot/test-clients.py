@@ -125,12 +125,15 @@ def check(launch, client, options):
         raw = "Fixture lantern from the CLI."
         raw_id = json.loads(cli("remember", "--text", data=raw))["memory_id"]
         second = mcp("remember", memory="Cobalt kayak bookkeeping.")["memory_id"]
-        assert raw in mcp("orient")["rendered"]
+        assert raw not in mcp("orient")["rendered"]
+        assert raw in mcp("orient", task="fixture lantern")["rendered"]
         item = mcp("get_memory", memory_id=second)
         assert item["memory"] == "Cobalt kayak bookkeeping." and "summary" not in item
         mcp("edit_memory", memory_id=second, memory="Emerald kayak bookkeeping.", open=True)
         briefing = cli("orient")
-        assert "Emerald kayak" in briefing and "Cobalt kayak" not in briefing
+        assert "Emerald kayak" not in briefing and "Cobalt kayak" not in briefing
+        assert second in [m["id"] for m in mcp("list_memories", open=True)["memories"]]
+        assert "Emerald kayak" in cli("memories", "--open")
         assert "Emerald kayak" in cli("orient", "--task", "kayak bookkeeping")
         reject("/api/memory/" + second, {"summary": "x", "details": "other"}, "PATCH")
         reject("/api/memory/" + second, {"memory": "x", "summary": "y"}, "PATCH")
@@ -143,7 +146,7 @@ def check(launch, client, options):
         cli("edit-memory", saved, "--memory", "Updated beacon", "--pinned")
         assert "Updated beacon" in cli("memory", saved)
         assert raw in cli("memories") and raw in cli("memory", raw_id)
-        assert raw in cli("recall", "fixture lantern") and raw in cli("orient")
+        assert raw in cli("recall", "fixture lantern") and raw not in cli("orient")
         assert "beacon" in cli("orient", "--project", "fixture")
         cli("edit-memory", saved, "--pinned=false", "--due", "2099-01-01")
         assert "beacon" not in cli("orient", "--project", "fixture")

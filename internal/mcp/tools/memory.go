@@ -282,7 +282,7 @@ func NewOrientTool(s *memory.Store) *OrientTool { return &OrientTool{store: s} }
 func (t *OrientTool) Definition() mcp.ToolDefinition {
 	if t.store.Freeform() {
 		return mcp.ToolDefinition{
-			Name: "orient", Description: "Catch up on context and open work. Optionally describe the task for local evidence across projects, or pass a project to restrict the search.",
+			Name: "orient", Description: "Start a session with shared working context. Omit both inputs for a general introduction. Pass project to resume it, or task to find local evidence. An unscoped task searches all projects.",
 			RequiredScopes: []string{"read"},
 			InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 				"project": map[string]any{"type": "string"},
@@ -629,7 +629,7 @@ func (t *ListMemoriesTool) Definition() mcp.ToolDefinition {
 				"author":  map[string]any{"type": "string", "description": "Filter by author (e.g. operator handle for humans, 'claude' for autonomous)"},
 				"limit":   map[string]any{"type": "integer", "description": "Max memories (default 50)"},
 				"before":  map[string]any{"type": "string", "description": "RFC3339 timestamp — return memories strictly before this. Use the previous page's last created_at for pagination."},
-				"open":    map[string]any{"type": "boolean", "description": "true = only open loops (orient shows just the newest few); false = only non-open. Omit for all."},
+				"open":    map[string]any{"type": "boolean", "description": "Filter by open follow-up status. Include undated work by setting open to true. Omit for all."},
 			},
 		},
 	}

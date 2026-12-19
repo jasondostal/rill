@@ -147,7 +147,7 @@ func memOrientCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "orient",
-		Short: "Print the briefing for a scope",
+		Short: "Start a session, resume a project or look up task evidence",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
@@ -732,6 +732,7 @@ func memMemoriesCmd() *cobra.Command {
 		flagAuthor  string
 		flagLimit   int
 		flagBefore  string
+		flagOpen    bool
 		flagJSON    bool
 	)
 	cmd := &cobra.Command{
@@ -744,6 +745,9 @@ func memMemoriesCmd() *cobra.Command {
 				"author":  flagAuthor,
 				"limit":   strconv.Itoa(flagLimit),
 				"before":  flagBefore,
+			}
+			if cmd.Flags().Changed("open") {
+				params["open"] = strconv.FormatBool(flagOpen)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -769,6 +773,7 @@ func memMemoriesCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flagAuthor, "author", "", "Filter by author (e.g. operator handle or 'claude')")
 	cmd.Flags().IntVar(&flagLimit, "limit", 50, "Max memories to return")
 	cmd.Flags().StringVar(&flagBefore, "before", "", "Cursor: return memories strictly before this RFC3339 timestamp")
+	cmd.Flags().BoolVar(&flagOpen, "open", false, "Filter by open follow-up status")
 	cmd.Flags().BoolVar(&flagJSON, "json", false, "Output JSON instead of human-readable")
 	return cmd
 }

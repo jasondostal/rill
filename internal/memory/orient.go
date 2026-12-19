@@ -1414,6 +1414,7 @@ func (s *Store) fetchPromoted(ctx context.Context, table string) ([]promotedEnti
 }
 
 type ruleRow struct {
+	ID      string `json:"id"`
 	Content string `json:"content"`
 	Project string `json:"project"`
 }

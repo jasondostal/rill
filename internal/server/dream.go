@@ -53,9 +53,15 @@ func dreamResponse(w http.ResponseWriter, result any, err error) {
 
 func (h *restHandler) prepareDream(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Project string `json:"project"`
+		Project string   `json:"project"`
+		Sources []string `json:"sources"`
 	}
 	if !h.mayDraft(w, r) || !decodeDream(w, r, &request) {
+		return
+	}
+	if request.Sources != nil {
+		result, err := h.memStore.PrepareSelectedDream(r.Context(), request.Project, request.Sources)
+		dreamResponse(w, result, err)
 		return
 	}
 	result, err := h.memStore.PrepareDream(r.Context(), request.Project)

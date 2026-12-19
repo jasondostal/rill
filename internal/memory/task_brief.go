@@ -24,10 +24,7 @@ const (
 // A task is an explicit search (all projects unless the caller scopes it).
 // Hide snoozed and expired records before ranking.
 func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b *strings.Builder) ([]MemoryHit, error) {
-	cutoff := EscapeDatetime(at)
-	where := RecallQuery{Project: q.Project}.where("") +
-		" AND kind != 'rule' AND (open != true OR due_at IS NONE OR due_at <= " + cutoff + ")" +
-		" AND (valid_until IS NONE OR valid_until > " + cutoff + ")"
+	where := RecallQuery{Project: q.Project}.where("") + " AND kind != 'rule' AND " + currentAt(at)
 	b.WriteString("## Task evidence\n")
 	var hits []MemoryHit
 	local := s.local.rank(ctx, where, "orient", q.Task, q.Project != "", taskPrimary+taskLeads)
