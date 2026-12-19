@@ -371,12 +371,19 @@ func (r *insight) checkLater(query map[string]bool, hits []MemoryHit) {
 	if r.Historical || r.EvidenceThrough.IsZero() || len(hits) == 0 {
 		return
 	}
-	// Prefer the requested scope over generic action words. Two notices
-	// can both concern a print order but apply to different editions.
-	ignore := insightTerms(r.Project + " " + r.Relation.Subject)
+	// A named feature can be narrower than the review scope. A changed
+	// launch date says little about a proposal to include a particular
+	// feature. A single owner or project name alone cannot identify it.
+	ignore := insightTerms(r.Project)
+	subject := insightTerms(r.Relation.Subject)
+	if len(subject) == 1 {
+		for w := range subject {
+			ignore[w] = true
+		}
+	}
 	topic := map[string]bool{}
-	for _, field := range []string{r.Scope, r.Relation.Object} {
-		for w := range insightTerms(field) {
+	for _, field := range []map[string]bool{subject, insightTerms(r.Scope), insightTerms(r.Relation.Object)} {
+		for w := range field {
 			if query[w] && !ignore[w] && len(w) > 2 && !isAllDigits(w) {
 				topic[w] = true
 			}

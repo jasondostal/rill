@@ -122,3 +122,22 @@ func TestCompareOnlyLaterEvidenceAboutThisDecision(t *testing.T) {
 		}
 	}
 }
+
+func TestAProjectChangeDoesNotReverseASpecificProposal(t *testing.T) {
+	prior := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	claim := convertFact(dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "original", Revision: prior}}}, dream.Fact{
+		Scope: "Brochure launch", Subject: "the winter postcard", Object: "the printed brochure",
+		Text: "A proposal would leave the winter postcard out of the printed brochure.", Quotes: []dream.Quote{{ID: "original", Role: "support"}},
+	})
+	update := MemoryHit{ID: "later", Project: "gallery", UpdatedAt: prior.Add(time.Hour).Format(time.RFC3339), Memory: "The brochure launch moved to Friday."}
+	q := insightTerms("Should the winter postcard be part of the brochure launch?")
+	claim.checkLater(q, []MemoryHit{update})
+	if claim.PossibleUpdate != "" {
+		t.Error("a date change was mistaken for a content decision")
+	}
+	update.Memory = "The winter postcard was approved."
+	claim.checkLater(q, []MemoryHit{update})
+	if claim.PossibleUpdate != update.ID {
+		t.Error("missed the actual decision about the postcard")
+	}
+}
