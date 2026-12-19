@@ -84,9 +84,9 @@ func TestTaskEvidenceOrderingAndClips(t *testing.T) {
 		{ID: "memory:early", Summary: first, CreatedAt: "2026-01-02T01:00:00Z"},
 	}, 60)
 	got := b.String()
-	if strings.Index(got, "memory:early") >= strings.Index(got, "memory:late") || !strings.Contains(got, first) ||
+	if strings.Index(got, "memory:late") >= strings.Index(got, "memory:early") || !strings.Contains(got, first) ||
 		!strings.Contains(got, "2026-01-10 [rank 1") || !strings.Contains(got, "…") || strings.Contains(got, "�") {
-		t.Fatalf("incorrect timeline or clipping: %s", got)
+		t.Fatalf("incorrect ranking, filing date or clipping: %s", got)
 	}
 	if n := strings.Count(got, "🌊"); n != 60-len(first)-len("The style is now ")-1 {
 		t.Fatalf("bad redistribution: %d", n)
