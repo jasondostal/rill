@@ -124,12 +124,13 @@ def former_subject(index, task, *, require=None):
     return item.source, choices[:2]
 
 
-def add_naming(prior, via, proposal):
+def add_naming(prior, via, proposal, *, first=False):
     """Keep direct matches and the filing which justifies using the other name."""
     witness, choices = proposal
-    selected = list(dict.fromkeys([*prior[:2], witness, *choices, *prior]))[:5]
+    keep = [] if first else prior[:2]
+    selected = list(dict.fromkeys([*keep, witness, *choices, *prior]))[:5]
     routes = {
-        i: ("possible naming match", witness) for i in choices if i not in prior[:2]
+        i: ("possible naming match", witness) for i in choices if i not in keep
     }
     return selected, via | routes | {witness: ("naming source", None)}
 
@@ -203,6 +204,24 @@ def origin_sources(index, task):
     if not basis:
         return None
     return named.id, basis[:2]
+
+
+def supports_origin(index, task, hits):
+    """An earlier design may predate the name used to test topicality.
+
+    Require the declaration and a relevant design record in the answer.
+    A project rename alone cannot substantiate a question about it.
+    """
+    if not (proposal := origin_sources(index, task)):
+        return False
+    witness, choices = proposal
+    shown = {h.id for h in hits}
+    earlier = [i for i in choices if i in shown]
+    if witness not in shown or not earlier:
+        return False
+    item = next(r for r in index.names if r.source == witness)
+    expanded = re.sub(literal(item.name), item.subject, task)
+    return max(index.cross(expanded, earlier).values()) > 0
 
 
 _ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth".split()

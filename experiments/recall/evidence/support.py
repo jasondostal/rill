@@ -95,6 +95,36 @@ def suppress_brief(index, task, unfamiliar):
     )
 
 
+def named_context(index, task, features):
+    """Two independent names in one strong lexical hit merit a rerank.
+
+    Use capitalization in the original, so an all-lowercase question
+    can find a person and a title. An ordinary phrase or two unrelated
+    hits cannot jointly qualify. This grants no vote for a conclusion.
+    """
+    query = set(tokens(task))
+    if len(query) < 3 or "bm" not in features:
+        return False
+    phrase = " " + " ".join(re.findall(r"[a-z0-9]+", task.lower())) + " "
+    for pos in features["bm"].argsort(kind="stable")[-3:]:
+        if features["bm"][pos] <= 0:
+            continue
+        note = index.notes[index.ids[pos]]
+        names = set()
+        titles = []
+        for m in _NAME.finditer(note.body):
+            words = m[0].lower().split()
+            names.update(w for w in words if w in query and len(w) > 2)
+            if any(
+                a in query and b in query and f" {a} {b} " in phrase
+                for a, b in zip(words, words[1:])
+            ):
+                titles.append(set(words))
+        if any(names - title for title in titles):
+            return True
+    return False
+
+
 def title_in_sources(index, task, ids):
     """Check a multiword title as a unit, even when every word is familiar.
 

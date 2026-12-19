@@ -205,6 +205,12 @@ def scored_recall(index, query, links=(), *, strategy, k, budget):
             elif k >= 3 and (origin := origin_sources(index, query)):
                 witness, choices = origin
                 ids = list(dict.fromkeys([witness, *choices, *ids]))
+                # The design and naming source can both be outside the
+                # reranking pool. Include their scores in the relevance check.
+                missing = [i for i in (witness, *choices) if i not in scores]
+                if missing and (best is None or best < 0):
+                    scores.update(index.cross(query, missing))
+                    best = max(scores.values())
                 why[witness] = ("naming source", None)
                 for target in choices:
                     if target != ids[0]:

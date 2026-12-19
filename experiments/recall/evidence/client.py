@@ -6,6 +6,7 @@ from typing import Any, Literal
 from .passages import connections
 from .search import TASK_CHARS, TASK_HITS, literal_matches, scored_recall
 from .support import missing_destination, suppress_brief, topic_only, unmatched, unseen_names
+from .titles import supports_origin
 from .work import brief, sufficient, weak_question
 
 
@@ -51,6 +52,8 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
         raise ValueError("unknown mode")
     checked = bool(hits) and (mode == "orient" or strategy == "dated")
     only = checked and topic_only(idx, task, hits, scoped)
+    if only and not names and supports_origin(idx, task, hits):
+        only = False
     if only or (checked and missing_destination(idx, task, hits)):
         suppress = True
         if mode == "orient":

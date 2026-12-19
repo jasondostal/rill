@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .drafts import Draft
-from .support import opening_words, references_project
+from .support import named_context, opening_words, references_project
 from .titles import declarations
 from .terms import lexical, normalized, terms, tokens, versions
 
@@ -197,6 +197,7 @@ def plausible(index, query, features):
     best = float(max(features["cos"].max(initial=-1), features["head"].max(initial=-1)))
     if best >= 0.45 or (best >= 0.35 and sum(len(w) >= 3 for w in common) >= 3):
         return True
-    return references_project(query, index.projects) and any(
-        len(topic & words) >= 4 for topic in index.topics
+    return named_context(index, query, features) or (
+        references_project(query, index.projects)
+        and any(len(topic & words) >= 4 for topic in index.topics)
     )

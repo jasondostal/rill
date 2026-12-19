@@ -11,12 +11,14 @@ from evidence.candidates import (
     on_topic,
 )
 from evidence.client import rank_sources
-from evidence.index import Index
-from evidence.search import TASK_CHARS, TASK_HITS, pack
+from evidence.index import Index, plausible
+from evidence.search import TASK_CHARS, TASK_HITS, pack, scored_recall
 from evidence.titles import (
     declarations, exact_build, former_subject, named_release, origin_sources, same_scope,
+    supports_origin,
 )
-from evidence.support import title_in_sources
+from evidence.support import named_context, title_in_sources
+from evidence.work import sufficient
 
 
 class TitleTests(unittest.TestCase):
@@ -24,6 +26,22 @@ class TitleTests(unittest.TestCase):
         idx = Index(list(notes), FixedModel())
         self.addCleanup(idx.close)
         return idx
+
+    def test_named_lexical_hit_can_reach_reranking_without_high_cosine(self):
+        idx = self.index(
+            note(1, "Morgan liked the colors in Walk Away."),
+            note(2, "Taylor is one walk away."),
+            note(3, "Walk Away Again is a song."),
+        )
+        features = dict(bm=np.array([1., .6, .4]), **{
+            key: np.zeros(3) for key in ("raw", "cos", "head")
+        })
+        for task in ("What did Morgan like about Walk Away?", "morgan liked walk away"):
+            self.assertTrue(plausible(idx, task, features))
+            self.assertTrue(sufficient(idx, task, features))
+        for task in ("Taylor liked Walk Away", "Morgan walked away", "walk away again"):
+            self.assertFalse(named_context(idx, task, features))
+        self.assertFalse(named_context(idx, "Morgan Walk Away", dict(bm=np.zeros(3))))
 
     def test_require_explicit_names_and_unique_subjects(self):
         a = note(1, "North Ridge was renamed Redwood.")
@@ -261,6 +279,24 @@ class TitleTests(unittest.TestCase):
         self.assertIsNone(origin_sources(idx, "What inspired Pinecone?"))
         ambiguous = self.index(*idx.notes.values(), note(6, "The hill road's working name is Pine."))
         self.assertIsNone(origin_sources(ambiguous, "What inspired Pine?"))
+        task = "What originally inspired Pine?"
+        with patch("evidence.search.rerank_pool", return_value=[5]), patch.object(
+            idx, "cross", side_effect=[{5: -8.}, {4: -2., 2: -7.}]
+        ):
+            hits, _, best = scored_recall(idx, task, strategy="dated", k=3, budget=2600)
+        self.assertEqual([h.id for h in hits[:2]], [4, 2])
+        self.assertEqual(best, -2.)
+        with patch.object(idx, "cross", return_value={2: 1.}) as score:
+            self.assertFalse(supports_origin(idx, task, hits[:1]))
+            self.assertFalse(supports_origin(idx, task, hits[1:]))
+            self.assertTrue(supports_origin(idx, task, hits))
+            score.assert_called_once_with("What originally inspired lake trail?", [2])
+        with patch.object(idx, "cross", return_value={2: -1.}):
+            self.assertFalse(supports_origin(idx, "What inspired Pine's mural?", hits))
+        hits, _, _, _ = rank_sources(
+            idx, (), task, "orient", False, "nearby", 2600, 5
+        )
+        self.assertEqual([h.id for h in hits[:2]], [4, 2])
 
     def test_build_numbers_require_the_same_title_and_version(self):
         idx = self.index(

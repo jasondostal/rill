@@ -16,7 +16,7 @@ from .candidates import (
 from .history import milestones
 from .index import order, plausible
 from .search import PRIMARY, TASK_CHARS, TASK_HITS, dated_order, pack
-from .support import references_project, subjects, title_in_sources
+from .support import named_context, references_project, subjects, title_in_sources
 from .terms import lexical, terms, tokens
 from .titles import exact_build, add_naming, former_subject, named_release, origin_sources
 
@@ -33,7 +33,7 @@ def sufficient(index, task, features):
     if not plausible(index, task, features) and not (subject and strong):
         return False
     similarity = max(features["cos"].max(), features["head"].max())
-    if subject or strong or similarity >= 0.52:
+    if subject or strong or similarity >= 0.52 or named_context(index, task, features):
         return True
     if not any(len(w) >= 4 and w not in index.vocabulary for w in words):
         if len(words) <= 2 or similarity >= 0.40:
@@ -149,7 +149,8 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
             briefing=True,
         )
     f = index.features(task)
-    naming = (origin_sources(index, task) or former_subject(index, task)) if k >= PRIMARY else None
+    origin = origin_sources(index, task) if k >= PRIMARY else None
+    naming = origin or (former_subject(index, task) if k >= PRIMARY else None)
     if not sufficient(index, task, f):
         if not naming:
             return []
@@ -185,7 +186,7 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
         if event := milestones(index, task, direct, ids, via):
             ids, via = event
         elif naming:
-            ids, via = add_naming(ids, via, naming)
+            ids, via = add_naming(ids, via, naming, first=origin is not None)
         if not event and len(ids) == PRIMARY and k > PRIMARY:
             extra = additional_matches(index, f, direct, ids, k - PRIMARY)
             if not scoped:
