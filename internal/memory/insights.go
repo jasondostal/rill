@@ -42,10 +42,11 @@ func (s *Store) SetReviewHidden(ctx context.Context, id string, hidden bool) err
 
 type insight struct {
 	RecallFinding
-	level    string
-	overview bool
-	inputs   []dream.Ref
-	reviewed map[string]bool // shared, immutable for the lifetime of this view
+	level         string
+	updatePassage string // request-local words supporting PossibleUpdate
+	overview      bool
+	inputs        []dream.Ref
+	reviewed      map[string]bool // shared, immutable for the lifetime of this view
 }
 
 func convertFact(p dream.Page, f dream.Fact) insight {

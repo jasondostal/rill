@@ -22,6 +22,8 @@ When answering a direct question, the briefing can return just one source. The l
 
 When a single report cites only the first original, the task briefing can omit the summary. It does this if the summary would repeat at least half the length of the original. Changes, exceptions, possible updates, historical labels and open commitments retain their context. Explicit recall still includes matching interpretations. A passage can cover several subjects, so a detailed question needs support in the interpretation itself.
 
+A later original can come before a reviewed statement when a passage suggests a change to that subject. The briefing quotes the passage that triggered the warning. A mention of the word “change” alone is insufficient. The note remains searchable whether or not it receives a warning.
+
 For an explicit version lookup, a later announcement about a different numbered release of the same product can remain in search without displacing the requested release. The check applies to release reports. It preserves explicit corrections, holds and questions about permission. Dates, names and version labels can be incomplete. Confirm important choices against the original.
 
 Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.

@@ -324,6 +324,11 @@ func projectOriginals(rows []MemoryRow, covered map[string]bool, reviewed bool) 
 }
 
 func writeOriginal(b *strings.Builder, row MemoryRow, at time.Time, size int) {
+	body := cmp.Or(row.Memory, row.Summary)
+	writeOriginalText(b, row, at, truncateForOrient(body, size), utf8.RuneCountInString(oneLiner(body)) > size)
+}
+
+func writeOriginalText(b *strings.Builder, row MemoryRow, at time.Time, text string, excerpt bool) {
 	label := row.Kind
 	if row.Author != "" {
 		label += " · " + oneLiner(row.Author)
@@ -331,11 +336,10 @@ func writeOriginal(b *strings.Builder, row MemoryRow, at time.Time, size int) {
 	if row.DueAt != nil && !row.DueAt.After(at) && row.Open {
 		label += " · due " + row.DueAt.Format(time.DateOnly)
 	}
-	body := cmp.Or(row.Memory, row.Summary)
-	if utf8.RuneCountInString(oneLiner(body)) > size {
+	if excerpt {
 		label += " · excerpt"
 	}
-	fmt.Fprintf(b, "- %s [%s] %q", row.UpdatedAt.Format(time.DateOnly), label, truncateForOrient(body, size))
+	fmt.Fprintf(b, "- %s [%s] %q", row.UpdatedAt.Format(time.DateOnly), label, text)
 	if row.Outcome != "" {
 		fmt.Fprintf(b, " (closed with %q)", truncateForOrient(row.Outcome, 240))
 	}
@@ -358,7 +362,8 @@ func writeNewerMatches(b *strings.Builder, chosen []insight, hits []MemoryHit, a
 				b.WriteString("## Newer original evidence\nCheck these later notes before relying on the older conclusions. They may change the answer.\n")
 			}
 			filed, _ := time.Parse(time.RFC3339Nano, cmp.Or(h.UpdatedAt, h.CreatedAt))
-			writeOriginal(b, MemoryRow{ID: h.ID, Kind: h.Kind, Author: h.Author, UpdatedAt: filed, Memory: sourceBody(h)}, at, 680)
+			row := MemoryRow{ID: h.ID, Kind: h.Kind, Author: h.Author, UpdatedAt: filed}
+			writeOriginalText(b, row, at, v.updatePassage, v.updatePassage != oneLiner(sourceBody(h)))
 			shown[h.ID] = true
 			break
 		}

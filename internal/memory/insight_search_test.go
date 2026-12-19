@@ -143,6 +143,60 @@ func TestAProjectChangeDoesNotReverseASpecificProposal(t *testing.T) {
 	}
 }
 
+func TestPossibleUpdateNeedsAnActionNearTheSubject(t *testing.T) {
+	topic := insightTerms("summer guide")
+	for _, text := range []string{
+		"No change to the summer guide.",
+		"Summer guide settings have a Change button.",
+		"Who can change the summer guide?",
+		"Summer guide plans. " + strings.Repeat("Catalog the paintings. ", 60) + "Winter exhibit cancelled.",
+	} {
+		if got := updatePassage(text, topic); got != "" {
+			t.Errorf("incidental wording displaced an existing decision: %q", got)
+		}
+	}
+	for _, text := range []string{
+		"Change the summer guide to a digital edition.",
+		"Please change the summer guide.",
+		"Change of plan. The summer guide will be digital.",
+		"The summer guide deadline changed.",
+		"We decided to change the summer guide.",
+		"The summer guide is on hold.",
+		"Correction. The summer guide has been cancelled.",
+		strings.Repeat("é", 390) + ". Summer guide status. It was cancelled.",
+	} {
+		if got := updatePassage(text, topic); got == "" || !strings.Contains(text, got) {
+			t.Errorf("lost the original wording of an update: %q", got)
+		}
+	}
+}
+
+func TestBriefQuotesTheCorrectionInALongOriginal(t *testing.T) {
+	at := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	claim := convertFact(dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "original", Revision: at}}}, dream.Fact{
+		Scope: "Summer guide", Subject: "Gallery", Object: "print order", Text: "Gallery approved the summer guide.",
+		Quotes: []dream.Quote{{ID: "original", Role: "support"}},
+	})
+	const correction = "Correction. The summer guide is on hold until Friday."
+	hit := MemoryHit{
+		ID: "memory:later", Project: "gallery", Kind: "note", UpdatedAt: at.Add(time.Hour).Format(time.RFC3339),
+		Memory: "Unrelated preface. " + strings.Repeat("The façade is blue. ", 65) + correction,
+	}
+	noise := MemoryHit{ID: "memory:noise", Project: hit.Project, UpdatedAt: at.Add(2 * time.Hour).Format(time.RFC3339), Memory: "No change to the summer guide."}
+	hits := []MemoryHit{hit, noise}
+	claim.checkLater("Can I print the summer guide?", hits)
+	if claim.PossibleUpdate != hit.ID || len(claim.NewerEvidence) != 1 {
+		t.Fatalf("wrong priority: %+v", claim.NewerEvidence)
+	}
+	var b strings.Builder
+	writeNewerMatches(&b, []insight{claim}, hits, at)
+	got := b.String()
+	if !strings.Contains(got, correction) || !strings.Contains(got, hit.ID) || !strings.Contains(got, "excerpt") ||
+		strings.Contains(got, "Unrelated preface") || strings.Contains(got, noise.ID) {
+		t.Fatalf("brief failed to show its evidence: %s", got)
+	}
+}
+
 func TestAReleaseQuestionKeepsItsOwnVersion(t *testing.T) {
 	t0 := time.Date(2025, 5, 2, 0, 0, 0, 0, time.UTC)
 	original := "Catalog 3.2 shipped with five maps."

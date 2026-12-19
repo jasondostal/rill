@@ -447,9 +447,46 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	return out
 }
 
-var changeLanguage = regexp.MustCompile(`(?i)\b(?:withdrawn?|withdrew|lifted|approved|went live|shipped|rescinded|released|revok(?:e|ed)|cancel(?:led|ed)?|correction|corrected|mistaken|replac(?:e|ed)|instead|changed?|moved|supersed(?:e|ed)|no longer|do not|don't|hold off|on hold|from now on|actually|now)\b`)
+var changeLanguage = regexp.MustCompile(`(?i)\b(?:withdrawn?|withdrew|lifted|approved|went live|shipped|rescinded|released|revok(?:e|ed)|cancel(?:led|ed)?|correction|corrected|mistaken|replac(?:e|ed)|instead|changed|change of plans?|(?:please|agreed to|decided to) change|moved|supersed(?:e|ed)|no longer|do not|don't|hold off|on hold|from now on|actually|now)\b`)
 
 var explicitCorrection = regexp.MustCompile(`(?i)\b(?:correction|corrected|mistaken|supersed(?:e|ed))\b`)
+
+// A bare mention of "change" can be a label or a report of no change.
+// Keep explicit directions such as "Change the meeting to Friday."
+var changeRequest = regexp.MustCompile(`(?i)(?:^|[.!?]\s+)change\s+[^.!?]+\s+(?:to|from)\s+\S`)
+
+// Show the same passage that triggered the warning. Scattered terms in
+// unrelated parts of a long note cannot override a cited decision.
+func updatePassage(body string, topic map[string]bool) string {
+	matches := func(text string) bool {
+		if !changeLanguage.MatchString(text) && !changeRequest.MatchString(text) {
+			return false
+		}
+		words := insightTerms(text)
+		matched := 0
+		for w := range topic {
+			if words[w] {
+				matched++
+			}
+		}
+		return matched >= min(2, len(topic))
+	}
+	parts := dream.SourcePassages(body)
+	for _, part := range parts {
+		if matches(part) {
+			return part
+		}
+	}
+	// Preserve a short follow-up such as "It was cancelled." when the
+	// subject falls immediately before the passage break.
+	for i := 1; i < len(parts); i++ {
+		// A hard cut inside an unbroken token has no intervening space.
+		if pair := parts[i-1] + " " + parts[i]; matches(pair) && strings.Contains(strings.Join(strings.Fields(body), " "), pair) {
+			return pair
+		}
+	}
+	return ""
+}
 
 // A report on another release can share the product and the feature.
 // Limit this check to a question naming one version of the subject.
@@ -527,23 +564,15 @@ func (r *insight) checkLater(query string, hits []MemoryHit) {
 			continue
 		}
 		body := sourceBody(h)
-		if !changeLanguage.MatchString(body) || r.otherRelease(query, body) {
-			continue
-		}
-		words := insightTerms(body)
-		matched := 0
-		for w := range topic {
-			if words[w] {
-				matched++
-			}
-		}
-		if matched < min(2, len(topic)) {
+		excerpt := updatePassage(body, topic)
+		if excerpt == "" || r.otherRelease(query, body) {
 			continue
 		}
 		r.NewerEvidence = append(r.NewerEvidence, h.ID)
 		if filed.After(latest) {
 			latest = filed
 			r.PossibleUpdate = h.ID
+			r.updatePassage = excerpt
 		}
 	}
 }
