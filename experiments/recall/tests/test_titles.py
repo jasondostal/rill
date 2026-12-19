@@ -67,6 +67,30 @@ class TitleTests(unittest.TestCase):
         repeated = "What does Pine Map show when Pine Map closes the road?"
         self.assertTrue(topic_only(idx, repeated, pack(idx, [1], {}), False))
 
+    def test_a_generic_verb_is_not_a_second_detail(self):
+        idx = self.index(
+            note(1, "Pine will use a schedule for the museum tours.", "pine"),
+            note(2, "Pine has a schedule for the boating club.", "pine"),
+        )
+        query = "Which schedule will Pine use for the boating races?"
+        self.assertTrue(topic_only(idx, query, pack(idx, [1], {}), False))
+        self.assertFalse(topic_only(idx, query, pack(idx, [2], {}), False))
+
+    def test_a_weak_lead_cannot_borrow_similarity_from_an_unrelated_preview(self):
+        idx = self.index(
+            note(1, "Pine published a museum guide.", "pine"),
+            note(2, "The floor upstairs is new.", "pine"),
+            note(3, "The auction starts tomorrow.", "pine"),
+            note(4, "Bidding for the statues starts tomorrow.", "pine"),
+        )
+        query = "When is the Pine sculpture auction?"
+        # The test model gives the last three identical semantic scores.
+        # A paraphrase can stand on its own as the lead. A secondary
+        # match needs a detail linking it to the question.
+        self.assertTrue(topic_only(idx, query, pack(idx, [1, 2], {}), False))
+        self.assertFalse(topic_only(idx, query, pack(idx, [1, 3], {}), False))
+        self.assertFalse(topic_only(idx, query, pack(idx, [4], {}), False))
+
     def test_scope_is_not_a_bag_of_stop_words(self):
         idx = self.index(
             note(1, "Old", "A"),

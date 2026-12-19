@@ -153,11 +153,16 @@ def lead_answer(index, task, ids, features, scoped, *, via=None, fixed=False):
 
 
 def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False):
+    """Return candidates and whether they must be withheld from the agent.
+
+    Even rejected leads can identify a shared project with no evidence
+    about the requested topic. Check that before considering reviews.
+    """
     task = task.strip()
     if not task or len(task) > 2000:
         raise ValueError("supply a task of 1 to 2000 characters")
     if not index.ids:
-        return []
+        return [], False
     if index.model is None:
         return pack(
             index,
@@ -166,14 +171,14 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
             min(k, PRIMARY),
             budget,
             briefing=True,
-        )
+        ), False
     f = index.features(task)
     origin = origin_sources(index, task) if k >= PRIMARY else None
     naming = origin or (former_subject(index, task) if k >= PRIMARY else None)
     if not sufficient(index, task, f):
         if not naming:
-            return []
-        return pack(index, *add_naming([], {}, naming), k, budget)
+            return [], False
+        return pack(index, *add_naming([], {}, naming), k, budget), False
     direct = [index.ids[j] for j in order(f["raw"], 32)]
     neighbors = cache(adjacent)
     pool, paths = select(index, direct, links, neighbors=neighbors)
@@ -212,13 +217,16 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
                 extra = on_topic(index, task, ids, extra)
             via.update({i: ("additional match", None) for i in extra})
             ids.extend(extra)
-        ids = lead_answer(
+        selected = lead_answer(
             index, task, ids, f, scoped, via=via,
             fixed=bool(naming or event or build is not None),
         )
+        if ids and not selected:
+            return pack(index, ids[:PRIMARY], {}, PRIMARY, budget, briefing=True), True
+        ids = selected
         via = {
             key: route
             for key, route in via.items()
             if route[1] is None or route[1] in ids
         }
-    return pack(index, ids, via, k, budget, briefing=True)
+    return pack(index, ids, via, k, budget, briefing=True), False

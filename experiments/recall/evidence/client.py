@@ -19,7 +19,7 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
     if suppress:
         hits = []
     elif mode == "orient":
-        hits = brief(
+        hits, suppress = brief(
             idx,
             task,
             links if strategy in {"linked", "enriched"} else (),
@@ -57,8 +57,8 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
         only = False
     if only or (checked and missing_destination(idx, task, leading)):
         suppress = True
-        if mode == "orient":
-            hits = []
+    if suppress and mode == "orient":
+        hits = []
     return hits, names, suppress, only
 
 

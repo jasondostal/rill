@@ -112,8 +112,10 @@ func (v insight) relevance(phrase string, terms []string, primary map[string]boo
 	if len(terms) >= 6 && topics*3 <= len(terms) && pastQuestion.MatchString(phrase) {
 		return 0
 	}
-	// A single shared term needs corroboration in a matching original.
-	if !strong || len(terms) >= 4 && topics < 2 && !(direct && clues >= 2) {
+	// A passage can support several unrelated claims. For a detailed
+	// question, require a second term in the claim or its relation.
+	// Leave the full original available even if no claim qualifies.
+	if !strong || len(terms) >= 4 && topics < 2 {
 		return 0
 	}
 	if topics == 1 && clues > 1 && named > 0 && len(terms) <= 3 {

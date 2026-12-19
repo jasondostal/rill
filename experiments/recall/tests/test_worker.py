@@ -1,5 +1,7 @@
 import json
 import unittest
+from unittest.mock import patch
+
 from test_evidence import FixedModel
 
 from evidence.worker import Worker
@@ -151,6 +153,21 @@ class WorkerTest(unittest.TestCase):
         self.assertIn(1, self.worker.handle(req | dict(query=q))["hits"])
         q = "Can we start Pine catalog printing via Greenhouse?"
         self.assertFalse(self.worker.handle(req | dict(query=q))["hits"])
+
+    def test_rejection_keeps_a_topic_mismatch_distinct_from_an_ordinary_miss(self):
+        self.load(
+            "Pine opened the old gallery.",
+            "Pine sells paintings.",
+            "Pine opens the new gallery in spring.",
+        )
+        req = dict(mode="orient", view=1, seq=2, k=8)
+        with patch("evidence.work.weak_question", return_value=True):
+            unrelated = self.worker.handle(req | dict(query="Did Pine open a bike shop?"))
+            related = self.worker.handle(req | dict(query="Did Pine open the old gallery?"))
+        self.assertFalse(unrelated["hits"])
+        self.assertFalse(related["hits"])
+        self.assertTrue(unrelated["topic_only"])
+        self.assertNotIn("topic_only", related)
 
     def test_inflected_topic_requires_evidence_in_the_same_subject(self):
         self.load(

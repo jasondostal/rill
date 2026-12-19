@@ -168,6 +168,27 @@ func TestTitleSupportedByOriginalBeatsOrdinaryPhrase(t *testing.T) {
 	}
 }
 
+func TestSharedQuoteDoesNotMakeEveryStatementRelevant(t *testing.T) {
+	source := "Guests gave live captions as an example of why accessible tours matter. The gallery launched audio tours in June."
+	claim := func(text string) insight {
+		return convertFact(dream.Page{Project: "gallery"}, dream.Fact{
+			Subject: "Gallery", Object: "tours", Text: text,
+			Quotes: []dream.Quote{{ID: "a", Role: "support", Text: source}},
+		})
+	}
+	launch := claim("The gallery launched audio tours in June.")
+	captions := claim("Guests cited live captions as an example of accessible tours.")
+	q := "Which example explains the importance of accessible tours?"
+	hits := []MemoryHit{{ID: "a", Memory: source}}
+	if got := relevantInsights(q, []insight{launch}, hits, 3); len(got) > 0 {
+		t.Error("used a statement about the launch just because its quotation included the example")
+	}
+	got := relevantInsights(q, []insight{launch, captions}, hits, 3)
+	if len(got) != 1 || got[0].Text != captions.Text {
+		t.Fatalf("wanted just the cited example, got %+v", got)
+	}
+}
+
 func TestPreferStatementSupportedByFirstOriginal(t *testing.T) {
 	page := dream.Page{Project: "museum"}
 	makeItem := func(id, text, scope string) insight {

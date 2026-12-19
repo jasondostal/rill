@@ -177,7 +177,7 @@ _FRAME = frozenset(
     """them him her his these those they she he us just new want know show
     tell get give remember recall latest current status still actually about
     again there earlier mention notes project information progress decide
-    decided decision confirm way""".split()
+    decided decision confirm way use used uses using""".split()
 )
 _ALTERNATIVE = re.compile(r"\b(?:instead of|rather than|as opposed to)\b", re.I)
 
@@ -201,9 +201,9 @@ def _topic_root(word):
 def topic_only(index, task, hits, scoped):
     """Check the rest of the question independently of the shared name.
 
-    Keep a lexical match grounded in one source. A paraphrase can qualify
-    from either that source's opening or its body. A different project's
-    use of the same words must not fill a hole in the requested one.
+    Keep a lexical match grounded in one source. The leading passage
+    about this subject can be a pure paraphrase. A secondary passage
+    needs at least one shared detail to corroborate the match.
     """
     if not hits or index.model is None:
         return False
@@ -287,7 +287,8 @@ def topic_only(index, task, hits, scoped):
                 outside = re.sub(pattern, " ", source).split()
                 if repeated.intersection(outside):
                     return False
-            positions.append(pos)
+            if not positions or matched:
+                positions.append(pos)
     if not positions:
         return False
     # One local encoding, using the same model as the stored vectors.
