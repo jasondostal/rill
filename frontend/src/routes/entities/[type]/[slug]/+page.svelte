@@ -369,6 +369,7 @@
         {/if}
       </div>
       <div class="actions">
+        {#if !detail.read_only}
         <button
           class:promoted={detail.promoted}
           onclick={togglePromoted}
@@ -395,10 +396,14 @@
         >
           {showMerge ? 'Cancel merge' : 'Merge'}
         </button>
+        {/if}
         <button class="refresh" onclick={() => refresh()} title="Refetch from server (preserves your unsaved edits)"><RotateCw size={15} /></button>
       </div>
     </header>
 
+    {#if detail.read_only}
+      <p class="card-help">This server shows a filtered graph. The counts cover the full archive. Only visible mentions and their relationships appear below. Editing the graph and viewing combined cards require the full archive.</p>
+    {:else}
     {#if showVersion}
       <div class="version-form">
         <label>
@@ -501,13 +506,15 @@
       </div>
     </section>
 
+    {/if}
+
     <section class="related">
       <h2>
         Edges <span class="count">({detail.edges?.length || 0})</span>
-        <button class="add-edge" onclick={() => showAddEdge = !showAddEdge}>{showAddEdge ? 'Cancel' : '+ Add edge'}</button>
+        {#if !detail.read_only}<button class="add-edge" onclick={() => showAddEdge = !showAddEdge}>{showAddEdge ? 'Cancel' : '+ Add edge'}</button>{/if}
       </h2>
 
-      {#if showAddEdge}
+      {#if !detail.read_only && showAddEdge}
         <div class="add-edge-form">
           <label>
             Predicate
@@ -573,7 +580,7 @@
               {#if e.valence}<span class="valence v-{e.valence}">{e.valence}</span>{/if}
               {#if e.role_title}<span class="role">{e.role_title}</span>{/if}
               {#if !e.active}<span class="closed">closed {fmtDate(e.valid_until)}</span>{/if}
-              {#if e.active}
+              {#if !detail.read_only && e.active}
                 <button
                   class="close-edge"
                   onclick={() => closeEdge(e.id, `${e.predicate} ${e.direction === 'out' ? '→' : '←'} ${e.other_name}`)}

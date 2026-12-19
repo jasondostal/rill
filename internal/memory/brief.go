@@ -18,6 +18,9 @@ import (
 func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error) {
 	q.Task = strings.TrimSpace(q.Task)
 	q.Project = strings.TrimSpace(q.Project)
+	if s.filter.Excludes(q.Project, q.Task) {
+		return nil, errs("outside the scope of this server")
+	}
 	if utf8.RuneCountInString(q.Task) > 2000 {
 		return nil, errs("task exceeds 2000 characters")
 	}
@@ -85,7 +88,7 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 	if q.Project != "" {
 		ruleFilter = "(project IS NONE OR project = " + EscapeStr(q.Project) + ")"
 	}
-	fmt.Fprintf(&sql, "SELECT id, summary AS content, project, created_at FROM memory WHERE %s AND kind = 'rule' AND %s ORDER BY created_at DESC, id ASC;", currentAt(at), ruleFilter)
+	fmt.Fprintf(&sql, "SELECT id, summary AS content, project, created_at FROM memory WHERE %s AND kind = 'rule' AND %s ORDER BY created_at DESC, id ASC;", currentAt(at), ruleFilter+s.filter.Project())
 	sql.WriteString(briefOwnerSQL(settings.Get().OwnerEntity()))
 	for _, section := range sections {
 		fetch := section.limit + 1
@@ -94,7 +97,7 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		}
 		fmt.Fprintf(&sql, `SELECT id, body AS memory, summary, kind, project, author, open, due_at, updated_at, outcome
             FROM memory WHERE %s AND kind != 'rule' %s AND %s
-            ORDER BY %s LIMIT %d;`, currentAt(at), filter, section.where, section.order, fetch)
+            ORDER BY %s LIMIT %d;`, currentAt(at), filter+s.filter.Memory(""), section.where, section.order, fetch)
 	}
 	parts, err := s.db.SQL(ctx, sql.String(), true)
 	if err != nil {
@@ -120,10 +123,17 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 	} else {
 		fmt.Fprintf(&b, "# %s\n", oneLiner(scope))
 	}
-	if len(owners) == 1 && owners[0] != "" {
+	if len(owners) == 1 && owners[0] != "" && !s.filter.Excludes(owners[0]) {
 		fmt.Fprintf(&b, "Working with %s.\n", truncateForOrient(owners[0], 100))
 	}
 	b.WriteByte('\n')
+	// An operator-approved digest can convey a boundary without revealing
+	// a matching original. A stale digest must not fall back to held text.
+	for i := range rules {
+		if s.filter.Excludes(rules[i].Content) {
+			rules[i].Content = "A standing rule is outside this server's scope. Check with the owner before proceeding."
+		}
+	}
 	evidence = sessionProfile(&b, evidence)
 	writeSessionRules(&b, rules, evidence)
 	auto, autoErr := s.insights(ctx, q.Project, task != nil)

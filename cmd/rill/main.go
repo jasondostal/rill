@@ -20,6 +20,7 @@ import (
 	"github.com/jasondostal/rill/internal/memory"
 	"github.com/jasondostal/rill/internal/server"
 	"github.com/jasondostal/rill/internal/settings"
+	"github.com/jasondostal/rill/internal/visibility"
 )
 
 func main() {
@@ -59,6 +60,12 @@ func main() {
 		syscall.SIGINT, syscall.SIGTERM)
 	defer cancelRoot()
 
+	filter, err := visibility.Load()
+	if err != nil {
+		rilllog.Logger().Error("cannot load retrieval filter", "error", err)
+		os.Exit(1)
+	}
+
 	// The WebSocket connection applies the shared schema and serves auth and documents.
 	cfg := db.ConfigFromEnv()
 	database, err := db.Connect(cfg)
@@ -79,7 +86,7 @@ func main() {
 	// backs the settings UI. Init loads any stored overrides (best-effort).
 	settings.Init(rootCtx)
 
-	memStore := memory.NewFromEnv()
+	memStore := memory.NewFromEnv().WithFilter(filter)
 	if err := memStore.Ping(rootCtx); err != nil {
 		rilllog.Logger().Error("memory store unreachable", "error", err,
 			"url", os.Getenv("RILL_SURREAL_URL"))
@@ -95,7 +102,7 @@ func main() {
 	// (not memory's HTTP /sql client) so large bodies ride as bound params past
 	// the /sql size limit. Separate table (document + doc_about); deliberately
 	// NOT wired into the memory/embedding/orient pipeline — a sibling, not a memory.
-	docStore := document.New(database)
+	docStore := document.New(database).WithFilter(filter)
 
 	// Auth mode: local (default) / proxy / oidc.
 	mode := os.Getenv("RILL_AUTH_MODE")

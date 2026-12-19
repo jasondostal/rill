@@ -26,7 +26,7 @@ const (
 // distinguishes a shared name with no support for the topic from an
 // ordinary empty search that might still have a reviewed answer.
 func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b *strings.Builder) ([]MemoryHit, bool, error) {
-	where := RecallQuery{Project: q.Project}.where("") + " AND kind != 'rule' AND " + currentAt(at)
+	where := RecallQuery{Project: q.Project, filter: s.filter}.where("") + " AND kind != 'rule' AND " + currentAt(at)
 	b.WriteString("## Task evidence\n")
 	linked, linkErr := s.namedMentions(ctx, q.Task, where)
 	if linkErr != nil {

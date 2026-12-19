@@ -18,6 +18,16 @@ A familiar name can make unrelated notes score well. For example, a museum newsl
 
 Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.
 
+## Limit retrieval on a mixed archive
+
+An operator can mount a private JSON file read-only and set `RILL_RETRIEVAL_FILTER_FILE` to its path. For example, `["private studio", "hr"]` excludes those whole terms, ignoring ASCII case. A phrase also matches joined words or separators such as a dot, hyphen or underscore. Use 1 to 128 literal entries of up to 100 ASCII letters, digits and internal spaces each. Restart after changes. An unreadable or malformed configured file prevents startup. Leaving the variable unset preserves the full view.
+
+The service tests projects and record contents, including the original capture and its project, before ranking, limiting results or warming the local model. A direct ID, graph link, document lookup or explicit project cannot restore an excluded note. An edit or new capture containing an excluded term is rejected. Existing originals remain in the database. Remote embeddings are disabled. Background inference also requires the independent review policy below. Passing the retrieval filter grants no permission to send data.
+
+The entity browser requires a visible mention. Relationships require a visible source and endpoints. Entity popularity and dates reflect the full archive. Graph editing, combined cards, hand notes and version histories require a full view. Visible memories and documents remain editable. A locally approved digest may describe a global routing rule without including its original wording. When a matching rule has no current digest, the briefing directs the agent to the owner. Review any pre-existing published introductions and digests before enabling the filter.
+
+This is a search aid for an existing archive. It can miss unmarked material, confuse two meanings of a term, or leave indirect hints such as aliases. Use separate databases and credentials for different trust boundaries. Keep sensitive or uncertain material off external providers even when search returns it.
+
 ## Prepare an introduction locally
 
 This works without a model key. Use `rill memories --json` to find active records. Select a small set of originals for the same scope. Explicit selection can include structured records from before single-field capture. Treat the resulting packet and any draft as private.

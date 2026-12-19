@@ -7,6 +7,7 @@ import (
 
 	"github.com/jasondostal/rill/internal/embedding"
 	rilllog "github.com/jasondostal/rill/internal/log"
+	"github.com/jasondostal/rill/internal/visibility"
 )
 
 // Embedder is the subset of embedding.Client that the memory store depends on.
@@ -24,12 +25,27 @@ type Embedder interface {
 // (Remember, Recall, EditCard, Promote, Demote, Forget, Orient) are
 // methods on Store.
 type Store struct {
+	filter   *visibility.Filter
 	auto     *consolidation
 	local    *localRanker
 	db       *Client
 	embedder Embedder
 	freeform bool
 }
+
+// WithFilter sets the view before starting either worker or serving requests.
+// Never expose a mixed archive to a remote embedding service.
+func (s *Store) WithFilter(filter *visibility.Filter) *Store {
+	s.filter = filter
+	if filter != nil {
+		s.embedder = nil
+	}
+	return s
+}
+
+// Filtered indicates a partial graph. Editing shared entities can modify
+// hidden notes, so graph curation requires a complete view.
+func (s *Store) Filtered() bool { return s.filter != nil }
 
 // New builds a Store from a Config and an embedding client.
 //
@@ -43,7 +59,7 @@ func New(db *Client, embedder Embedder) *Store {
 // key alone must never opt raw notes into remote processing.
 func NewFromEnv() *Store {
 	db := NewClient(ConfigFromEnv())
-	if os.Getenv("RILL_LOCAL_RECALL_DIR") != "" || os.Getenv("RILL_DREAM_POLICY_FILE") != "" || os.Getenv("RILL_FREEFORM_EMBEDDINGS") != "1" {
+	if _, view := os.LookupEnv(visibility.Env); view || os.Getenv("RILL_LOCAL_RECALL_DIR") != "" || os.Getenv("RILL_DREAM_POLICY_FILE") != "" || os.Getenv("RILL_FREEFORM_EMBEDDINGS") != "1" {
 		rilllog.Logger().Info("free-form capture enabled, local retrieval only")
 		return NewFreeform(db, nil)
 	}

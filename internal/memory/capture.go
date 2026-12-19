@@ -77,6 +77,9 @@ func (s *Store) Capture(ctx context.Context, text string) (*CaptureResult, error
 		return nil, errs("memory cannot be blank")
 	}
 	src, _ := ctx.Value(sourceKey{}).(Source)
+	if s.filter.Excludes(src.Project, src.Model, src.Channel, text) {
+		return nil, errs("outside the scope of this server")
+	}
 	vector := "NONE"
 	if v := s.embedForWrite(ctx, text); v != nil {
 		if b, err := json.Marshal(v); err == nil {

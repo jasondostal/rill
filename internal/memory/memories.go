@@ -62,7 +62,7 @@ func (s *Store) ListMemories(ctx context.Context, q ListMemoriesQuery) ([]Memory
 		limit = 50
 	}
 
-	filters := []string{"is_active = true"}
+	filters := []string{"is_active = true" + s.filter.Memory("")}
 	if q.Kind != "" {
 		filters = append(filters, fmt.Sprintf("kind = %s", EscapeStr(string(q.Kind))))
 	}
@@ -143,6 +143,14 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 		return nil, errs("author is required for an EditMemory call")
 	}
 
+	if s.filter.Excludes(patch.Tags...) || s.filter.Excludes(patch.Author) {
+		return nil, errs("outside the scope of this server")
+	}
+	for _, field := range []*string{patch.Project, patch.Memory, patch.Summary, patch.Details, patch.Outcome} {
+		if field != nil && s.filter.Excludes(*field) {
+			return nil, errs("outside the scope of this server")
+		}
+	}
 	before, err := s.GetMemory(ctx, memID)
 	if err != nil {
 		return nil, err
@@ -379,7 +387,7 @@ func (s *Store) GetMemory(ctx context.Context, memID string) (*MemoryDetail, err
 		id, body AS memory, summary, details, kind, tags, author, project, valence,
 		pinned, open, opened_at, due_at, closed_at, outcome, is_active, created_at, updated_at,
         valid_from, valid_until, origin, origin.channel AS source, origin.body AS original
-		FROM %s WHERE is_active = true;`, memID)
+		FROM %s WHERE is_active = true%s;`, memID, s.filter.Memory(""))
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		return nil, err
@@ -405,7 +413,7 @@ func (s *Store) GetMemory(ctx context.Context, memID string) (*MemoryDetail, err
 		out.id AS id,
 		out.name AS name,
 		meta::tb(out) AS type
-		FROM mentions WHERE in = %s;`, memID)
+		FROM mentions WHERE in = %s%s;`, memID, s.filter.Entity("out."))
 	entRes, err := s.db.SQL(ctx, entStmt, true)
 	if err != nil {
 		return nil, err

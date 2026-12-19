@@ -63,6 +63,7 @@ type EntityMention struct {
 // EntityDetail is the full payload for the entity detail page.
 type EntityDetail struct {
 	EntityRow
+	ReadOnly bool            `json:"read_only,omitempty"`
 	Mentions []EntityMention `json:"mentions"`
 	Edges    []EntityEdge    `json:"edges"`
 }
@@ -81,6 +82,16 @@ func (s *Store) ListEntities(ctx context.Context, q ListEntitiesQuery) ([]Entity
 	tables := []EntityType{q.Type}
 	if q.Type == "" {
 		tables = ValidEntityTypes
+	} else if !validEntityType(q.Type) {
+		return nil, errs("invalid entity type")
+	}
+	if s.filter != nil {
+		// Reuse the same set of eligible mentions across all requested types.
+		names := make([]string, len(tables))
+		for i, t := range tables {
+			names[i] = string(t)
+		}
+		return s.listTables(ctx, strings.Join(names, ","), q.Promoted, sortBy, limit)
 	}
 
 	var out []EntityRow
@@ -102,7 +113,29 @@ func (s *Store) ListEntities(ctx context.Context, q ListEntitiesQuery) ([]Entity
 	return out, nil
 }
 
+// Aggregated cards and version history are derived from the whole
+// archive. In a filtered view show only entities with a visible mention.
+func (s *Store) entityFields() string {
+	if s.filter != nil {
+		return "id, name, aliases,"
+	}
+	return "id, name, aliases, summary, hand_notes, derived_card,"
+}
+
+// Bind once per query. A subquery in the predicate would rescan
+// the archive once for every entity.
+func (s *Store) entityVisibility() (setup, condition string) {
+	if s.filter == nil {
+		return "", ""
+	}
+	return "LET $visible = (SELECT VALUE out FROM mentions WHERE in.is_active = true" + s.filter.Memory("in.") + ");", s.filter.Entity("") + " AND id IN $visible"
+}
+
 func (s *Store) listOneTable(ctx context.Context, t EntityType, promoted *bool, sortBy string, limit int) ([]EntityRow, error) {
+	return s.listTables(ctx, string(t), promoted, sortBy, limit)
+}
+
+func (s *Store) listTables(ctx context.Context, tables string, promoted *bool, sortBy string, limit int) ([]EntityRow, error) {
 	// merged_into IS NONE hides entities retired by a merge. (Safe even before
 	// the field is defined: an undefined field reads as NONE, so all rows pass.)
 	where := []string{"1 = 1", "merged_into IS NONE"}
@@ -113,23 +146,13 @@ func (s *Store) listOneTable(ctx context.Context, t EntityType, promoted *bool, 
 			where = append(where, "promoted = false")
 		}
 	}
-	stmt := fmt.Sprintf(`SELECT
-		id, name, aliases, summary, hand_notes, derived_card,
-		mention_count, promoted,
-		first_seen, last_seen,
-		last_edited_by, last_edited_at,
-		meta::tb(id) AS type
-		FROM %s WHERE %s ORDER BY %s LIMIT %d;`,
-		t, strings.Join(where, " AND "), sortBy, limit)
-	res, err := s.db.SQL(ctx, stmt, true)
-	if err != nil {
-		return nil, err
-	}
-	if len(res) == 0 || len(res[0].Result) == 0 {
-		return nil, nil
-	}
+	setup, condition := s.entityVisibility()
+	stmt := setup + fmt.Sprintf(`SELECT %s mention_count, promoted, first_seen, last_seen,
+ last_edited_by, last_edited_at, meta::tb(id) AS type
+ FROM %s WHERE %s ORDER BY %s LIMIT %d;`,
+		s.entityFields(), tables, strings.Join(where, " AND ")+condition, sortBy, limit)
 	var rows []EntityRow
-	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
+	if err := s.db.First(ctx, stmt, &rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -155,8 +178,8 @@ func (s *Store) GetEntity(ctx context.Context, ref string, typ EntityType) (*Ent
 	}
 
 	// Current version (bi-temporal version_is), if any.
-	if v, _ := s.CurrentVersion(ctx, recID); v != "" {
-		row.Version = v
+	if s.filter == nil {
+		row.Version, _ = s.CurrentVersion(ctx, recID)
 	}
 
 	mentions, err := s.fetchMentionsForEntity(ctx, recID)
@@ -164,22 +187,25 @@ func (s *Store) GetEntity(ctx context.Context, ref string, typ EntityType) (*Ent
 		return nil, fmt.Errorf("mentions: %w", err)
 	}
 
+	if s.Filtered() && len(mentions) == 0 {
+		return nil, nil
+	}
 	edges, err := s.fetchEdgesForEntity(ctx, recID)
 	if err != nil {
 		return nil, fmt.Errorf("edges: %w", err)
 	}
 
-	return &EntityDetail{EntityRow: *row, Mentions: mentions, Edges: edges}, nil
+	return &EntityDetail{ReadOnly: s.Filtered(), EntityRow: *row, Mentions: mentions, Edges: edges}, nil
 }
 
 func (s *Store) fetchEntityRow(ctx context.Context, recID string) (*EntityRow, error) {
 	stmt := fmt.Sprintf(`SELECT
-		id, name, aliases, summary, hand_notes, derived_card,
+		%s
 		mention_count, promoted,
 		first_seen, last_seen,
 		last_edited_by, last_edited_at,
 		meta::tb(id) AS type
-		FROM %s;`, recID)
+		FROM %s WHERE true%s;`, s.entityFields(), recID, s.filter.Entity(""))
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		return nil, err
@@ -205,8 +231,8 @@ func (s *Store) fetchMentionsForEntity(ctx context.Context, recID string) ([]Ent
 		in.author AS author,
 		in.project AS project,
 		in.created_at AS created_at
-		FROM mentions WHERE out = %s AND in.is_active = true ORDER BY in.created_at DESC LIMIT 100;`,
-		recID)
+		FROM mentions WHERE out = %s AND in.is_active = true%s ORDER BY in.created_at DESC LIMIT 100;`,
+		recID, s.filter.Memory("in."))
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		return nil, err
@@ -273,8 +299,8 @@ func (s *Store) fetchEdgeDirection(ctx context.Context, table, recID, dir string
 		weight,
 		valid_from,
 		valid_until
-		FROM %[5]s WHERE %[2]s = %[6]s ORDER BY valid_from DESC LIMIT 50;`,
-		otherCol, filterCol, predExpr, dir, table, recID)
+		FROM %[5]s WHERE %[2]s = %[6]s%[7]s ORDER BY valid_from DESC LIMIT 50;`,
+		otherCol, filterCol, predExpr, dir, table, recID, s.filter.Edge())
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		// Some tables don't have role_title/valence/weight fields — that's a schema

@@ -72,7 +72,7 @@ func (s *Store) StartLocalRecall(parent context.Context) func() {
 		defer close(local.done)
 		child := &rankProcess{command: localCommand(dir)}
 		defer child.close()
-		load := localJob{ctx: ctx, where: RecallQuery{}.where("")}
+		load := localJob{ctx: ctx, where: RecallQuery{filter: s.filter}.where("")}
 		if s.localSearch(ctx, child, load).err != nil {
 			rilllog.Logger().Warn("local recall could not warm, keyword search available")
 		} else {

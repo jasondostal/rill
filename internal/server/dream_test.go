@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jasondostal/rill/internal/memory"
+	"github.com/jasondostal/rill/internal/visibility"
 )
 
 func TestDreamPermissions(t *testing.T) {
@@ -41,5 +42,22 @@ func TestDreamPermissions(t *testing.T) {
 	newRestHandler(nil, nil, memory.New(nil, nil), nil).ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("trial routes on normal server: %d", w.Code)
+	}
+}
+
+func TestFilteredGraphRequiresFullViewToEdit(t *testing.T) {
+	f, err := visibility.New([]string{"private studio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newRestHandler(nil, nil, memory.NewFreeform(nil, nil).WithFilter(f), nil)
+	for _, p := range []string{"edge", "edge/uses:abc/close", "entity/tool/sample/hand_notes", "entity/tool/sample/promote", "entity/tool/sample/demote", "entity/tool/sample/merge", "entity/tool/sample/version"} {
+		w := httptest.NewRecorder()
+		req := reqWithScopes("POST", "{}", []string{"read", "write", "admin"})
+		req.URL.Path = "/api/" + p
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("graph write %s got %d", p, w.Code)
+		}
 	}
 }

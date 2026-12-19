@@ -10,12 +10,14 @@ import (
 	"time"
 
 	rilllog "github.com/jasondostal/rill/internal/log"
+	"github.com/jasondostal/rill/internal/visibility"
 )
 
 const defaultRecallK = 5
 
 // RecallQuery is the input to Recall().
 type RecallQuery struct {
+	filter   *visibility.Filter
 	Query    string    `json:"query"`              // natural language; embedded for vector search
 	Strategy string    `json:"strategy,omitempty"` // auto (default), text or literal
 	Kind     Kind      `json:"kind,omitempty"`     // optional filter
@@ -102,6 +104,10 @@ const rrfK = 60.0
 // Recall builds the candidate sets before truncating. Neither graph edges nor
 // interpretations are returned as if they were original notes.
 func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error) {
+	q.filter = s.filter
+	if s.filter.Excludes(q.Project, q.Author, q.Query) {
+		return &RecallResult{}, nil
+	}
 	switch q.Strategy {
 	case "", "auto", "text":
 		q.Query = strings.TrimSpace(q.Query)
@@ -441,7 +447,7 @@ func (q RecallQuery) where(prefix string) string {
 	if q.Before != nil {
 		filters = append(filters, prefix+"created_at < "+EscapeDatetime(q.Before.Time))
 	}
-	return strings.Join(filters, " AND ")
+	return strings.Join(filters, " AND ") + q.filter.Memory(prefix)
 }
 
 func (s *Store) recallByVector(ctx context.Context, emb []float64, k int, q RecallQuery) ([]MemoryHit, error) {
@@ -489,15 +495,20 @@ func (s *Store) entitiesMentionedBy(ctx context.Context, hits []MemoryHit) ([]En
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	// A generated card can reflect every record in the archive.
+	card := "out.card AS card,"
+	if s.filter != nil {
+		card = ""
+	}
 	stmt := fmt.Sprintf(`SELECT
-		out.id AS id,
+  out.id AS id,
 		out.name AS name,
 		meta::tb(out) AS type,
-		out.card AS card,
+		%s
 		out.mention_count AS mention_count,
 		out.promoted AS promoted
-		FROM mentions WHERE in IN [%s] AND out.merged_into IS NONE;`,
-		strings.Join(ids, ", "))
+		FROM mentions WHERE in IN [%s] AND out.merged_into IS NONE%s;`,
+		card, strings.Join(ids, ", "), s.filter.Entity("out."))
 	var rows []EntityHit
 	if err := s.db.First(ctx, stmt, &rows); err != nil {
 		return nil, err

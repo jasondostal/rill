@@ -67,7 +67,7 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	out := &StatsResult{Growth: map[string][]int{}}
 
 	// ---- breakdown by kind (+ memories KPI) ----
-	kindCounts, err := s.groupCount(ctx, "memory", "kind", "is_active = true")
+	kindCounts, err := s.groupCount(ctx, "memory", "kind", "is_active = true"+s.filter.Memory(""))
 	if err != nil {
 		return nil, fmt.Errorf("kind breakdown: %w", err)
 	}
@@ -84,7 +84,7 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	}
 
 	// ---- breakdown by project (+ projects KPI) ----
-	projCounts, err := s.groupCount(ctx, "memory", "project", "is_active = true")
+	projCounts, err := s.groupCount(ctx, "memory", "project", "is_active = true"+s.filter.Memory(""))
 	if err != nil {
 		return nil, fmt.Errorf("project breakdown: %w", err)
 	}
@@ -106,7 +106,8 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	for i, t := range ValidEntityTypes {
 		entTables[i] = string(t)
 	}
-	entCounts, err := s.countTables(ctx, entTables, "merged_into IS NONE")
+	setup, condition := s.entityVisibility()
+	entCounts, err := s.countAfter(ctx, setup, entTables, "merged_into IS NONE"+condition)
 	if err != nil {
 		return nil, fmt.Errorf("entity breakdown: %w", err)
 	}
@@ -117,7 +118,7 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	}
 
 	// ---- relations KPI (active semantic edges) ----
-	relCounts, err := s.countTables(ctx, relationTables, "valid_until IS NONE")
+	relCounts, err := s.countTables(ctx, relationTables, "valid_until IS NONE"+s.filter.Edge())
 	if err != nil {
 		return nil, fmt.Errorf("relations: %w", err)
 	}
@@ -126,7 +127,7 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 	}
 
 	// ---- documents + sessions KPIs ----
-	docCounts, err := s.countTables(ctx, []string{"document"}, "deleted_at IS NONE")
+	docCounts, err := s.countTables(ctx, []string{"document"}, "is_active = true"+s.filter.Document())
 	if err != nil {
 		return nil, fmt.Errorf("documents: %w", err)
 	}
@@ -157,7 +158,7 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 // a daily activity count. Cumulative carries forward true totals, so the curve
 // reflects the real graph even when the window starts mid-history.
 func (s *Store) buildTimeSeries(ctx context.Context, days int, out *StatsResult) error {
-	stmt := `SELECT created_at, kind FROM memory WHERE is_active = true ORDER BY created_at ASC;`
+	stmt := `SELECT created_at, kind FROM memory WHERE is_active = true` + s.filter.Memory("") + ` ORDER BY created_at ASC;`
 	res, err := s.db.SQL(ctx, stmt, true)
 	if err != nil {
 		return err
@@ -276,16 +277,27 @@ func (s *Store) groupCount(ctx context.Context, table, field, where string) (map
 // multi-statement round trip and returns table -> count. Tables with no
 // matching rows map to 0.
 func (s *Store) countTables(ctx context.Context, tables []string, where string) (map[string]int, error) {
+	return s.countAfter(ctx, "", tables, where)
+}
+
+func (s *Store) countAfter(ctx context.Context, setup string, tables []string, where string) (map[string]int, error) {
 	if len(tables) == 0 {
 		return map[string]int{}, nil
 	}
 	var sb strings.Builder
+	sb.WriteString(setup)
 	for _, t := range tables {
 		fmt.Fprintf(&sb, "SELECT count() AS c FROM %s WHERE %s GROUP ALL;", t, where)
 	}
 	res, err := s.db.SQL(ctx, sb.String(), true)
 	if err != nil {
 		return nil, err
+	}
+	if setup != "" {
+		if len(res) < len(tables) {
+			return nil, fmt.Errorf("incomplete table counts")
+		}
+		res = res[len(res)-len(tables):]
 	}
 	out := map[string]int{}
 	for i, t := range tables {

@@ -138,7 +138,7 @@ func (s *Store) prepareDream(ctx context.Context, project string, ids []string) 
 		DreamRun:     DreamRun{ID: "dream_run:r" + rand.Text(), Project: project, Cutoff: at, PromptVersion: dreamPromptVersion, Inputs: []DreamInput{}},
 		Instructions: dreamInstructions, Sections: dreamSections(project), Notes: []MemoryRow{},
 	}
-	where := dreamFilter(project, at)
+	where := dreamFilter(project, at) + s.filter.Memory("")
 	if len(ids) == 0 {
 		where += " AND origin != NONE"
 	} else {
@@ -283,6 +283,15 @@ func (s *Store) loadRun(ctx context.Context, id string) (*DreamRun, error) {
 func (s *Store) reviewInputs(ctx context.Context, r *DreamRun) (map[string]time.Time, bool, error) {
 	var rows []MemoryRow
 	where := dreamFilter(r.Project, now())
+	if s.filter != nil {
+		// This query reads IDs and revision times only. Operator-selected
+		// rule digests can state the routing rule without exposing its body.
+		if r.Project == "" && strings.HasSuffix(r.PromptVersion, "-selected") {
+			where += " AND (kind = 'rule' OR (true" + s.filter.Memory("") + "))"
+		} else {
+			where += s.filter.Memory("")
+		}
+	}
 	if strings.HasSuffix(r.PromptVersion, "-selected") {
 		// A selection describes only these records. Other notes are not
 		// evidence that this manually curated subset changed.
