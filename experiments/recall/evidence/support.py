@@ -230,11 +230,17 @@ def topic_only(index, task, hits, scoped):
         if " " + " ".join(p) + " " in phrase
         and any(set(p) <= tags or set(p) <= body for _, body, tags in rows)
     ]
+    repeated = set()
     if names:
         title = max(
             names, key=lambda p: (sum(set(p) <= tags for _, _, tags in rows), len(p), p)
         )
         anchor = set(title)
+        # In "trail map when the trail closes" the second trail has a
+        # role outside the label. Repeating the full label adds nothing.
+        if len(anchor) > 1:
+            pattern = r"\b" + re.escape(" ".join(title)) + r"\b"
+            repeated = anchor.intersection(re.sub(pattern, " ", phrase).split())
     else:
         # Allow a lowercase query for a recurring name. Read the
         # spelling from the original passages, not from the caller.
@@ -273,8 +279,14 @@ def topic_only(index, task, hits, scoped):
     positions = []
     for pos, body, tags in rows:
         if anchor <= body or anchor <= tags:
-            if len(stems.intersection(_topic_root(w) for w in body)) >= 2:
+            matched = stems.intersection(_topic_root(w) for w in body)
+            if len(matched) >= 2:
                 return False
+            if matched and repeated:
+                source = " ".join(tokens(index.notes[index.ids[pos]].body))
+                outside = re.sub(pattern, " ", source).split()
+                if repeated.intersection(outside):
+                    return False
             positions.append(pos)
     if not positions:
         return False

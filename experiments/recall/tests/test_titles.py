@@ -17,7 +17,7 @@ from evidence.titles import (
     declarations, exact_build, former_subject, named_release, origin_sources, same_scope,
     supports_origin,
 )
-from evidence.support import named_context, title_in_sources
+from evidence.support import named_context, title_in_sources, topic_only
 from evidence.work import sufficient
 
 
@@ -56,6 +56,17 @@ class TitleTests(unittest.TestCase):
         names = declarations([note(1, "The lake trail's working name is Pine.")])
         self.assertEqual([(x.name, x.subject) for x in names], [("Pine", "lake trail")])
 
+    def test_project_word_can_have_a_separate_role_in_a_condition(self):
+        idx = self.index(
+            note(1, "Pine Map marks a bypass when the pine closes the trail.", "pine-map"),
+            note(2, "Pine Map closes at dusk.", "pine-map"),
+        )
+        question = "What does Pine Map show when a pine closes the road?"
+        self.assertFalse(topic_only(idx, question, pack(idx, [1], {}), False))
+        self.assertTrue(topic_only(idx, question, pack(idx, [2], {}), False))
+        repeated = "What does Pine Map show when Pine Map closes the road?"
+        self.assertTrue(topic_only(idx, repeated, pack(idx, [1], {}), False))
+
     def test_scope_is_not_a_bag_of_stop_words(self):
         idx = self.index(
             note(1, "Old", "A"),
@@ -79,6 +90,7 @@ class TitleTests(unittest.TestCase):
         self.assertEqual(set(choices), {1, 2})
         self.assertIsNone(former_subject(idx, "Pine"))
         self.assertIsNone(former_subject(idx, "What about Pine 2.1?"))
+        self.assertIsNone(former_subject(idx, "Which version of Pine is live?"))
         self.assertIsNone(former_subject(idx, "What about Pinecone?"))
         self.assertIsNone(former_subject(self.index(old1, declaration, later), task))
         self.assertIsNone(
@@ -293,6 +305,15 @@ class TitleTests(unittest.TestCase):
             score.assert_called_once_with("What originally inspired lake trail?", [2])
         with patch.object(idx, "cross", return_value={2: -1.}):
             self.assertFalse(supports_origin(idx, "What inspired Pine's mural?", hits))
+        for follow, score, expected in (
+            ("where was it planned?", -0.3, True),
+            ("was the mural blue?", -4., False),
+        ):
+            outcomes = [{2: -0.5}, {2: 2.}, {4: score, 2: -5.}]
+            with patch.object(idx, "cross", side_effect=outcomes):
+                self.assertEqual(
+                    supports_origin(idx, "What inspired Pine and " + follow, hits), expected
+                )
         hits, _, _, _ = rank_sources(
             idx, (), task, "orient", False, "nearby", 2600, 5
         )

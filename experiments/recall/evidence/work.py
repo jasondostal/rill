@@ -115,22 +115,41 @@ def weak_question(index, task, features, ids, best):
     return False
 
 
-def lead_answer(index, task, ids, features, scoped):
-    """Only reconsider the order of selected evidence on a direct question.
+def lead_answer(index, task, ids, features, scoped, *, via=None, fixed=False):
+    """Rank a question's primary evidence and omit weak filler.
 
-    A project can have several similar filings. Apply the same date rule
-    as explicit search to this short list, without expanding the briefing.
+    Score previews in the same pass. A preview cannot legitimize an
+    otherwise weak answer or displace a dated decision. Preserve both
+    sides of explicit links regardless of their individual wording.
     """
     if len(ids) < 2 or not _QUESTION.search(task) or len(tokens(task)) < 3:
         return ids
     scores = index.cross(task, ids)
-    if not scoped and weak_question(index, task, features, ids, max(scores.values())):
-        return []
-    ordered, _ = dated_order(index, task, ids, scores)
-    if not ordered or ordered[0] not in ids:
-        return ids
-    first = ordered[0]
-    return [first] + [i for i in ids if i != first]
+    primary = ids[:PRIMARY]
+    best = max(scores[i] for i in primary)
+    if not fixed:
+        if not scoped and weak_question(index, task, features, primary, best):
+            return []
+        ordered, _ = dated_order(index, task, primary, {i: scores[i] for i in primary})
+        if ordered and ordered[0] in primary:
+            ids = [ordered[0]] + [i for i in ids if i != ordered[0]]
+
+    # Logits are specific to this model. Keep credible alternatives
+    # even behind a standout match, and don't stretch a weak lead into
+    # a full page. Explicit recall still exposes the wider search.
+    floor = min(-2, max(-6, best - 5))
+    keep = {ids[0]}
+    for i in ids:
+        route, seed = (via or {}).get(i, ("direct", None))
+        if route in {
+            "naming source", "possible naming match", "later evidence",
+            "related later filing", "matching title and version", "exact build",
+            "project milestone", "shared application identifier",
+        }:
+            keep.add(i)
+            if seed is not None:
+                keep.add(seed)
+    return [i for i in ids if i in keep or scores[i] >= floor]
 
 
 def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False):
@@ -174,9 +193,9 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
             ids, via = finish(updated, paths | {target: ("related later filing", seed)})
         ids, via = keep_direct(index, task, f, direct, ids[:PRIMARY], via)
     if k >= PRIMARY:
+        build = None
         if not naming:
             ids, via = named_release(index, task, direct, ids, via)
-            ids = lead_answer(index, task, ids, f, scoped)
             build = exact_build(index, task, direct)
             if ids and build is not None:
                 ids = list(dict.fromkeys([build, *ids]))[:PRIMARY]
@@ -193,6 +212,10 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
                 extra = on_topic(index, task, ids, extra)
             via.update({i: ("additional match", None) for i in extra})
             ids.extend(extra)
+        ids = lead_answer(
+            index, task, ids, f, scoped, via=via,
+            fixed=bool(naming or event or build is not None),
+        )
         via = {
             key: route
             for key, route in via.items()

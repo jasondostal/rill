@@ -113,6 +113,32 @@ class RevisionTests(unittest.TestCase):
             self.assertFalse(lead_answer(idx, task, ids, sig, False))
             self.assertEqual(lead_answer(idx, task, ids, sig, True), ids)
 
+    def test_question_drops_weak_filler_but_keeps_corrections_and_provenance(self):
+        idx = self.history(
+            note(1, "Willow has red signs."),
+            note(2, "A red scarf."),
+            note(3, "New signs for the museum."),
+            note(4, "A project was renamed."),
+            note(5, "The earlier plan changed."),
+        )
+        scores = {1: 4., 2: -10., 3: -8., 4: -9., 5: -7., 6: -6., 7: 0.2}
+        via = {
+            2: ("shared context", 1), 3: ("strong direct match", None),
+            5: ("related later filing", 4),
+            6: ("additional match", None), 7: ("additional match", None),
+        }
+        with patch.object(idx, "cross", return_value=scores) as cross:
+            task = "What color are the Willow signs?"
+            hits = lead_answer(idx, task, list(scores), {}, False, via=via)
+            self.assertEqual(hits, [1, 4, 5, 7])
+            cross.assert_called_once_with(task, list(scores))
+        weak = {1: -8., 2: -9., 3: -9., 4: -9., 5: -9., 6: 5.}
+        with patch.object(idx, "cross", return_value=weak):
+            sig = {"cos": np.array([0.35]), "head": np.array([0.3])}
+            self.assertFalse(lead_answer(
+                idx, "Are bright purple trains free?", list(weak), sig, False
+            ))
+
     def test_weak_scores_with_a_shared_topic_need_evidence_in_one_note(self):
         idx = self.history(
             note(1, "The club chose a new design for the garden."),

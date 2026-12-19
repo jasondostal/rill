@@ -16,6 +16,8 @@ A blank session includes the configured owner if known, a reviewed introduction 
 
 A familiar name can make unrelated notes score well. For example, a museum newsletter is poor evidence for the date of a museum costume parade. When a project or recurring name dominates a search, the local ranker checks the remaining details in sources about that subject. It looks for shared words in a single note and can use the local embeddings to recognize a paraphrase. If only the name matches, Rill withholds the passages and related interpretations from the task briefing. Direct entity lookups can still follow a verified link. A search may miss a useful analogy, so try the original wording or a broader question.
 
+When answering a direct question, the briefing can return just one source. The local model scores the main passages and optional previews together. Rill omits weak alternatives and preserves explicit links, such as an original design and the record of a name change. For a conditional question, it checks which cited passages mention the condition. Two excerpts from different originals cannot combine to satisfy that check.
+
 Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.
 
 ## Limit retrieval on a mixed archive

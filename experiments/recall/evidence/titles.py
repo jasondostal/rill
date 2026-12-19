@@ -79,6 +79,12 @@ def same_scope(index, source, candidate):
 def former_subject(index, task, *, require=None):
     if len(tokens(task)) <= 1 or re.search(_NUMBER, task):
         return None
+    # Early design records under a former name can't establish which
+    # release is current. A dated report may still link the two names.
+    if re.search(r"\b(?:version|release|build)\b", task, re.I) and re.search(
+        r"\b(?:currently|current|latest|right now|today|is live)\b", task, re.I
+    ):
+        return None
     matches = [r for r in index.names if re.search(literal(r.name), task)]
     if len(matches) != 1:
         return None
@@ -180,6 +186,9 @@ _INTENT = re.compile(
     r"original (?:plan|goal|purpose)|inspired by|motivated by|to replace)\b",
     re.I,
 )
+_NEXT_QUESTION = re.compile(
+    r"\s+and\s+(?=(?:who|what|when|where|why|how|which|can|should|did|was)\b)", re.I
+)
 
 
 def origin_sources(index, task):
@@ -221,7 +230,19 @@ def supports_origin(index, task, hits):
         return False
     item = next(r for r in index.names if r.source == witness)
     expanded = re.sub(literal(item.name), item.subject, task)
-    return max(index.cross(expanded, earlier).values()) > 0
+    best = max(index.cross(expanded, earlier).values())
+    parts = _NEXT_QUESTION.split(expanded)
+    if len(parts) != 2 or not _ORIGIN.search(parts[0]):
+        return best > 0
+    # One filing may explain why a project began while a second states
+    # the initial plan. Allow a near-neutral score for a compound query
+    # only with a positive match for its origin and support for the rest.
+    if best <= -1 or max(index.cross(parts[0], earlier).values()) <= 0:
+        return False
+    followup = parts[1]
+    if item.subject not in followup:
+        followup = f"For {item.subject}, {followup}"
+    return max(index.cross(followup, [witness, *earlier]).values()) > -1
 
 
 _ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
