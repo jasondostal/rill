@@ -18,6 +18,10 @@ A familiar name can make unrelated notes score well. For example, a museum newsl
 
 When answering a direct question, the briefing can return just one source. The local model scores the main passages and optional previews together. Rill omits weak alternatives and preserves explicit links, such as an original design and the record of a name change. For a conditional question, it checks which cited passages mention the condition. Two excerpts from different originals cannot combine to satisfy that check.
 
+When a single report cites only the first original, the task briefing can omit the summary. It does this if the summary would repeat at least half the length of the original. Changes, exceptions, possible updates, historical labels and open commitments retain their context. Explicit recall still includes matching interpretations. A passage can cover several subjects, so a detailed question needs support in the interpretation itself.
+
+For an explicit version lookup, a later announcement about a different numbered release of the same product can remain in search without displacing the requested release. The check applies to release reports. It preserves explicit corrections, holds and questions about permission. Dates, names and version labels can be incomplete. Confirm important choices against the original.
+
 Explicit search keeps additional leads. A `caution` can flag weak matches or a possible change since a review. Absence of that warning is no guarantee of relevance. Keyword and literal lookups remain direct searches. Interpretations are separate from originals. In particular, a plan or an old permission cannot grant authority to act.
 
 ## Limit retrieval on a mixed archive

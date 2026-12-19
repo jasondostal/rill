@@ -440,7 +440,7 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 			continue
 		}
 		if !history {
-			item.checkLater(terms, leading)
+			item.checkLater(query, leading)
 		}
 		out = append(out, item)
 	}
@@ -449,16 +449,51 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 
 var changeLanguage = regexp.MustCompile(`(?i)\b(?:withdrawn?|withdrew|lifted|approved|went live|shipped|rescinded|released|revok(?:e|ed)|cancel(?:led|ed)?|correction|corrected|mistaken|replac(?:e|ed)|instead|changed?|moved|supersed(?:e|ed)|no longer|do not|don't|hold off|on hold|from now on|actually|now)\b`)
 
+var explicitCorrection = regexp.MustCompile(`(?i)\b(?:correction|corrected|mistaken|supersed(?:e|ed))\b`)
+
+// A report on another release can share the product and the feature.
+// Limit this check to a question naming one version of the subject.
+// Cross-version comparisons, permission and general changes stay visible.
+func (r insight) otherRelease(query, body string) bool {
+	if r.Kind != "report" || (r.Section != "state" && r.Section != "outcome") ||
+		!r.releaseReport() || r.Relation == nil || permissionQuestion.MatchString(query) ||
+		boundaryLanguage.MatchString(body) || explicitCorrection.MatchString(body) {
+		return false
+	}
+	versions := decimalVersion.FindAllStringSubmatch(query, 2)
+	subject := r.Relation.Subject
+	pos := decimalVersion.FindStringSubmatchIndex(subject)
+	if len(versions) != 1 || pos == nil || subject[pos[2]:pos[3]] != versions[0][1] {
+		return false
+	}
+	name := entityPhrase(subject[:pos[0]])
+	if name == "" {
+		return false
+	}
+	// Require the product next to the other version. A decimal quantity
+	// or the version of an unrelated dependency is not a different release.
+	phrase := " " + entityPhrase(body) + " "
+	other := false
+	for _, v := range decimalVersion.FindAllStringSubmatch(body, -1) {
+		if v[1] == versions[0][1] {
+			return false
+		}
+		other = other || strings.Contains(phrase, " "+name+" "+entityPhrase(v[0])+" ")
+	}
+	return other
+}
+
 // A later correction can be local-only or still awaiting a review. Flag
 // a direct match for comparison without giving it the status of a verified
 // conclusion. A project or owner's name alone is insufficient.
-func (r *insight) checkLater(query map[string]bool, hits []MemoryHit) {
+func (r *insight) checkLater(query string, hits []MemoryHit) {
 	if r.Historical || r.EvidenceThrough.IsZero() || len(hits) == 0 {
 		return
 	}
 	// A named feature can be narrower than the review scope. A changed
 	// launch date says little about a proposal to include a particular
 	// feature. A single owner or project name alone cannot identify it.
+	terms := insightTerms(query)
 	ignore := insightTerms(r.Project)
 	subject := insightTerms(r.Relation.Subject)
 	if len(subject) == 1 {
@@ -469,7 +504,7 @@ func (r *insight) checkLater(query map[string]bool, hits []MemoryHit) {
 	topic := map[string]bool{}
 	for _, field := range []map[string]bool{subject, insightTerms(r.Scope), insightTerms(r.Relation.Object)} {
 		for w := range field {
-			if query[w] && !ignore[w] && len(w) > 2 && !isAllDigits(w) {
+			if terms[w] && !ignore[w] && len(w) > 2 && !isAllDigits(w) {
 				topic[w] = true
 			}
 		}
@@ -492,7 +527,7 @@ func (r *insight) checkLater(query map[string]bool, hits []MemoryHit) {
 			continue
 		}
 		body := sourceBody(h)
-		if !changeLanguage.MatchString(body) {
+		if !changeLanguage.MatchString(body) || r.otherRelease(query, body) {
 			continue
 		}
 		words := insightTerms(body)

@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -116,7 +117,7 @@ func TestCompareOnlyLaterEvidenceAboutThisDecision(t *testing.T) {
 		{MemoryHit{ID: "later", Project: "gallery", UpdatedAt: newer, Memory: "Summer guide cancelled."}, true},
 	} {
 		current := claim
-		current.checkLater(insightTerms("Can I print the summer guide?"), []MemoryHit{tc.hit})
+		current.checkLater("Can I print the summer guide?", []MemoryHit{tc.hit})
 		if (current.PossibleUpdate != "") != tc.want {
 			t.Errorf("incorrect warning on %s", tc.hit.ID)
 		}
@@ -130,7 +131,7 @@ func TestAProjectChangeDoesNotReverseASpecificProposal(t *testing.T) {
 		Text: "A proposal would leave the winter postcard out of the printed brochure.", Quotes: []dream.Quote{{ID: "original", Role: "support"}},
 	})
 	update := MemoryHit{ID: "later", Project: "gallery", UpdatedAt: prior.Add(time.Hour).Format(time.RFC3339), Memory: "The brochure launch moved to Friday."}
-	q := insightTerms("Should the winter postcard be part of the brochure launch?")
+	q := "Should the winter postcard be part of the brochure launch?"
 	claim.checkLater(q, []MemoryHit{update})
 	if claim.PossibleUpdate != "" {
 		t.Error("a date change was mistaken for a content decision")
@@ -139,6 +140,41 @@ func TestAProjectChangeDoesNotReverseASpecificProposal(t *testing.T) {
 	claim.checkLater(q, []MemoryHit{update})
 	if claim.PossibleUpdate != update.ID {
 		t.Error("missed the actual decision about the postcard")
+	}
+}
+
+func TestAReleaseQuestionKeepsItsOwnVersion(t *testing.T) {
+	t0 := time.Date(2025, 5, 2, 0, 0, 0, 0, time.UTC)
+	original := "Catalog 3.2 shipped with five maps."
+	page := dream.Page{Project: "catalog", Inputs: []dream.Ref{{ID: "original", Revision: t0}}}
+	report := convertFact(page, dream.Fact{
+		Kind: "report", Category: "state", Scope: "Store release", Subject: "Catalog 3.2", Object: "five maps",
+		Text: original, Quotes: []dream.Quote{{ID: "original", Role: "support", Text: original}},
+	})
+	const q = "How many maps shipped with Catalog 3.2?"
+	for _, tc := range []struct {
+		question, later string
+		warn            bool
+	}{
+		{q, "Catalog 3.20 shipped with six maps.", false},
+		{q, "Catalog 3.2.1 shipped with six maps.", false},
+		{q, "Catalog 3.2 actually shipped with six maps.", true},
+		{q, "Five maps actually shipped, covering 6.5 acres.", true},
+		{q, "The maps actually shipped using Atlas 3.3.", true},
+		{q, "Catalog v3.2 shipped without maps. Catalog 3.3 restored the maps.", true},
+		{q, "Correction. Six maps actually shipped.", true},
+		{q, "Correction. It was Catalog 3.3 that shipped with five maps.", true},
+		{"How many maps shipped with Catalog?", "Catalog 3.3 shipped with six maps.", true},
+		{"Can we ship Catalog 3.2 maps?", "All maps are on hold for the Catalog 3.3 review.", true},
+	} {
+		hits := []MemoryHit{
+			{ID: "original", Project: "catalog", Memory: original},
+			{ID: "later", Project: "catalog", Memory: tc.later, UpdatedAt: t0.Add(time.Hour).Format(time.RFC3339)},
+		}
+		got := relevantInsights(tc.question, []insight{report}, hits, 1)
+		if len(got) != 1 || (got[0].PossibleUpdate != "") != tc.warn {
+			t.Errorf("for %q with %q expected an update = %t", tc.question, tc.later, tc.warn)
+		}
 	}
 }
 
@@ -203,6 +239,44 @@ func TestPreferStatementSupportedByFirstOriginal(t *testing.T) {
 	rows := relevantInsights("Were the Museum lighting defects in the summer exhibit fixed?", []insight{general, outcome}, hits, 3)
 	if len(rows) == 0 || rows[0].Text != outcome.Text {
 		t.Errorf("secondary report stole the lead: %+v", rows)
+	}
+}
+
+func TestShortFirstOriginalCanStandAlone(t *testing.T) {
+	hits := []MemoryHit{{ID: "a", Memory: "The museum garden opened at noon. Tickets were free."}}
+	row := convertFact(dream.Page{}, dream.Fact{
+		Kind: "report", Category: "state", Text: "The museum garden opened at noon.",
+		Quotes: []dream.Quote{{ID: "a", Role: "support"}},
+	})
+	if !repeatsFirstOriginal([]insight{row}, hits) {
+		t.Fatal("a short original already includes the details omitted by its summary")
+	}
+	if repeatsFirstOriginal([]insight{row}, nil) || repeatsFirstOriginal([]insight{row, row}, hits) {
+		t.Fatal("suppressed a report without the original or with competing interpretations")
+	}
+	for _, edit := range []func(*insight){
+		func(r *insight) { r.Kind = "conflict" },
+		func(r *insight) { r.Kind = "change" },
+		func(r *insight) { r.Historical = true },
+		func(r *insight) { r.Earlier = []string{"b"} },
+		func(r *insight) { r.Exceptions = []string{"b"} },
+		func(r *insight) { r.Contrary = []string{"b"} },
+		func(r *insight) { r.Sources = []string{"a", "b"} },
+		func(r *insight) { r.Sources = []string{"b"} },
+		func(r *insight) { r.PossibleUpdate = "c" },
+		func(r *insight) { r.Section = "constraint" },
+		func(r *insight) { r.Section = "open" },
+		func(r *insight) { r.Text = "The museum garden opening is on hold." },
+	} {
+		current := row
+		edit(&current)
+		if repeatsFirstOriginal([]insight{current}, hits) {
+			t.Errorf("suppressed a distinct interpretation %+v", current)
+		}
+	}
+	hits[0].Memory += strings.Repeat(" Further details.", 12)
+	if repeatsFirstOriginal([]insight{row}, hits) {
+		t.Fatal("lost the short explanation of a long note")
 	}
 }
 

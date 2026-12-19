@@ -152,6 +152,9 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		// a shared project name bring an explicitly rejected topic back.
 		if !result.topicOnly {
 			chosen = relevantInsights(q.Task, auto, result.hits, 3)
+			if repeatsFirstOriginal(chosen, result.hits) {
+				chosen = nil
+			}
 		}
 	} else {
 		chosen = startInsights(auto, q.Project, at)
@@ -370,4 +373,22 @@ func writeNewerMatches(b *strings.Builder, chosen []insight, hits []MemoryHit, a
 	if len(shown) > 0 {
 		b.WriteByte('\n')
 	}
+}
+
+// For an explicit task, the first original is already on the page.
+// A lone report of that note earns a separate lead if it more than halves
+// the reading. Keep independent evidence, scope limits and changes.
+// Explicit recall still returns the interpretation and its citations.
+func repeatsFirstOriginal(chosen []insight, hits []MemoryHit) bool {
+	if len(chosen) != 1 || len(hits) == 0 {
+		return false
+	}
+	r := chosen[0]
+	if r.Kind != "report" || r.Historical || r.hasComparison() ||
+		r.PossibleUpdate != "" || len(r.NewerEvidence) > 0 ||
+		r.Section == "constraint" || r.Section == "open" || boundaryLanguage.MatchString(r.Text) ||
+		len(r.Sources) != 1 || r.Sources[0] != hits[0].ID {
+		return false
+	}
+	return 2*utf8.RuneCountInString(r.Text) >= utf8.RuneCountInString(sourceBody(hits[0]))
 }
