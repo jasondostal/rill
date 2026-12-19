@@ -39,12 +39,16 @@ type Policy struct {
 	Senders  []string          `json:"personal_senders,omitempty"`
 	Since    time.Time         `json:"since,omitempty"`
 	Personal map[string]string `json:"personal,omitempty"`
-	Exclude  string            `json:"exclude"`
+	// PersonalExclude can hold otherwise eligible captures for individual
+	// review. Exclude also applies to individually approved revisions.
+	PersonalExclude string `json:"personal_exclude,omitempty"`
+	Exclude         string `json:"exclude"`
 	// Separately allow displaying names (never raw project notes) at boot.
 	Projects []string `json:"show_projects,omitempty"`
 	allow    map[string]bool
 	include  map[string]*regexp.Regexp
 	exclude  *regexp.Regexp
+	hold     *regexp.Regexp
 }
 
 func ReadPolicy(r io.Reader) (*Policy, error) {
@@ -68,12 +72,21 @@ func ReadPolicy(r io.Reader) (*Policy, error) {
 	if err != nil || p.exclude.MatchString("") {
 		return nil, bad
 	}
+	if p.PersonalExclude != "" {
+		p.hold, err = regexp.Compile("(?i)" + p.PersonalExclude)
+		if err != nil || strings.TrimSpace(p.PersonalExclude) == "" || p.hold.MatchString("") {
+			return nil, bad
+		}
+	}
 	p.include = make(map[string]*regexp.Regexp)
 	for key, expr := range p.Personal {
 		re, e := regexp.Compile("(?i)" + expr)
 		if e != nil || re.MatchString("") || re.MatchString("unrelated") {
 			return nil, bad
 		}
+		// For alternatives like "museum|museum tours", a valid full
+		// match can extend beyond the first successful branch.
+		re.Longest()
 		p.include[key] = re
 	}
 	p.allow = map[string]bool{}
@@ -106,7 +119,12 @@ func (p *Policy) Allows(n Note) bool {
 		// A client-supplied scope or model name is not a trust boundary.
 		// Edits, including project moves, need their own explicit approval.
 		if n.Kind != "note" || include == nil || n.Created.Before(p.Since) || !n.Created.Equal(n.Updated) || n.Outcome != "" ||
-			!slices.Contains(p.Senders, n.Sender) || !include.MatchString(n.Text) {
+			!slices.Contains(p.Senders, n.Sender) {
+			return false
+		}
+		// A matching prefix or a single line must not approve the rest.
+		match := include.FindStringIndex(n.Text)
+		if match == nil || match[0] != 0 || match[1] != len(n.Text) || (p.hold != nil && p.hold.MatchString(n.Text)) {
 			return false
 		}
 	}

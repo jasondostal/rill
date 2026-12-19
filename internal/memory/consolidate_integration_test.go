@@ -16,7 +16,7 @@ import (
 func autoStore(t *testing.T) (*Store, *Store) {
 	t.Helper()
 	db := newTestStore(t).db
-	p, err := dream.ReadPolicy(strings.NewReader(`{"daily_cents":3,"since":"2020-01-01T00:00:00Z","personal_senders":["auth_token:fixture"],"personal":{"studio":"Gallery","archive":"Gallery","":"collaboration"},"exclude":"confidential","show_projects":["studio"]}`))
+	p, err := dream.ReadPolicy(strings.NewReader(`{"daily_cents":3,"since":"2020-01-01T00:00:00Z","personal_senders":["auth_token:fixture"],"personal":{"studio":".*Gallery.*","archive":".*Gallery.*","":".*collaboration.*"},"exclude":"confidential","personal_exclude":"awaiting review","show_projects":["studio"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,8 +35,14 @@ func TestAutomaticReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = writer.Capture(scope, "Confidential Gallery rumor."); err != nil {
-		t.Fatal(err)
+	for _, held := range []string{
+		"Confidential Gallery rumor.",
+		"The Gallery roof rumor is awaiting review.",
+		"The Gallery painted its roof.\nOther material about this rumor.",
+	} {
+		if _, err = writer.Capture(scope, held); err != nil {
+			t.Fatal(err)
+		}
 	}
 	calls := 0
 	s.auto.complete = func(context.Context) dream.Complete {
@@ -71,8 +77,13 @@ func TestAutomaticReconciliation(t *testing.T) {
 	cycle(true)
 	cycle(false)
 	status := s.DreamStatus()
-	if calls != 2 || status.Pending != 0 || status.Reviewed != 1 || status.Local != 1 || status.Facts != 1 {
+	if calls != 2 || status.Pending != 0 || status.Reviewed != 1 || status.Local != 3 || status.Facts != 1 {
 		t.Fatalf("unexpected status %+v calls=%d", status, calls)
+	}
+	// Filtering the model input must not make an original unsearchable.
+	held, err := s.Recall(ctx, RecallQuery{Project: "studio", Query: "rumor"})
+	if err != nil || len(held.Memories) != 3 || len(held.Findings) != 0 {
+		t.Fatalf("held originals missing or interpreted: %+v %v", held, err)
 	}
 	// Reconstruct from the durable output after a process restart.
 	restart := NewFreeform(s.db, nil)

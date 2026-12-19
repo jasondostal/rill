@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const personal = `{"since":"2026-01-01T00:00:00Z","personal_senders":["auth_token:fixture"],"personal":{"gallery":"museum"},"exclude":"restricted|corporate","daily_cents":5}`
+const personal = `{"since":"2026-01-01T00:00:00Z","personal_senders":["auth_token:fixture"],"personal":{"gallery":".*museum.*"},"exclude":"restricted|corporate","daily_cents":5}`
 
 func policy(t *testing.T) *Policy {
 	t.Helper()
@@ -80,7 +80,7 @@ func TestOnlyEligibleContent(t *testing.T) {
 	if p.Allows(n) {
 		t.Error("rule sent")
 	}
-	for _, bad := range []string{`{}`, personal + " {}", strings.Replace(personal, "museum", ".*", 1), strings.Replace(personal, "since", "after", 1)} {
+	for _, bad := range []string{`{}`, personal + " {}", strings.Replace(personal, ".*museum.*", ".*", 1), strings.Replace(personal, "since", "after", 1)} {
 		if _, err := ReadPolicy(strings.NewReader(bad)); err == nil {
 			t.Error("unsafe policy accepted")
 		}
@@ -236,5 +236,52 @@ func TestPassagesDoNotBecomeIndependentVotes(t *testing.T) {
 	f.Object = f.Subject
 	if validate(f, batch, labels) {
 		t.Fatal("self link accepted")
+	}
+}
+
+func TestAutomaticApprovalNeedsTheWholeNote(t *testing.T) {
+	p, err := ReadPolicy(strings.NewReader(strings.Replace(personal, ".*museum.*", "museum|museum tours", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"Museum", "Museum tours"} {
+		if !p.Allows(fixture("ok", text)) {
+			t.Errorf("missed complete match %q", text)
+		}
+	}
+	for _, text := range []string{"a museum", "museum tours today", "museum tours\nOther material.", "Museum. Unrelated note.", "Museums"} {
+		if p.Allows(fixture("extra", text)) {
+			t.Errorf("substring authorized %q", text)
+		}
+	}
+}
+
+func TestAutomaticExclusionAndRevisionApproval(t *testing.T) {
+	cfg := strings.Replace(personal, `"daily_cents"`, `"personal_exclude":"tentative|awaiting.review","daily_cents"`, 1)
+	p, err := ReadPolicy(strings.NewReader(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := fixture("past", "Museum hours are TENTATIVE.")
+	recent := fixture("today", "Museum tours start on Monday.")
+	if p.Allows(older) || !p.Allows(recent) {
+		t.Fatal("wrong automatic source selection")
+	}
+	if _, err := Review(Batch{Notes: []Note{recent, older}, Targets: 1}, p, nil); !errors.Is(err, ErrPolicy) {
+		t.Fatalf("prior evidence bypassed automatic exclusion: %v", err)
+	}
+	p.allow[older.Fingerprint()] = true
+	if !p.Allows(older) {
+		t.Fatal("specific operator approval lost")
+	}
+	older.Text += " Restricted."
+	p.allow[older.Fingerprint()] = true
+	if p.Allows(older) {
+		t.Fatal("global exclusion overridden by operator")
+	}
+	for _, pattern := range []string{"[", ".*", "  "} {
+		if _, err := ReadPolicy(strings.NewReader(strings.Replace(cfg, "tentative|awaiting.review", pattern, 1))); err == nil {
+			t.Error("accepted invalid automatic exclusion")
+		}
 	}
 }
