@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from .passages import connections
 from .search import TASK_CHARS, TASK_HITS, literal_matches, scored_recall
-from .support import suppress_brief, unmatched, unseen_names
+from .support import missing_destination, suppress_brief, unmatched, unseen_names
 from .work import brief, sufficient, weak_question
 
 
@@ -49,6 +49,10 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
             )
     else:
         raise ValueError("unknown mode")
+    if hits and (mode == "orient" or strategy == "dated") and missing_destination(idx, task, hits):
+        suppress = True
+        if mode == "orient":
+            hits = []
     return hits, names, suppress
 
 

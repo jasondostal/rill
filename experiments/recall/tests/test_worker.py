@@ -87,6 +87,15 @@ class WorkerTest(unittest.TestCase):
         self.assertFalse(self.worker.handle(req | dict(scoped=True)).get("weak"))
         self.assertFalse(self.worker.handle(req | dict(mode="orient"))["hits"])
 
+    def test_same_project_does_not_license_other_targets(self):
+        self.load("Pine will translate its guide into Spanish.", "Pine manual is ready.")
+        req = dict(mode="orient", view=1, seq=2, query="Translate Pine into Dutch", k=5)
+        self.assertFalse(self.worker.handle(req)["hits"])
+        nearby = self.worker.handle(req | dict(mode="recall"))
+        self.assertTrue(nearby["weak"])
+        self.assertTrue(nearby["hits"])
+        self.assertTrue(self.worker.handle(req | dict(query="Translate Pine into Spanish"))["hits"])
+
     def test_gate_and_replacement(self):
         self.load("Pine forest", "Pine lake")
         req = dict(mode="orient", view=1, seq=2, query="Pine Automata", k=5)

@@ -237,7 +237,17 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	}
 	history := pastQuestion.MatchString(query)
 	permission := !history && permissionQuestion.MatchString(query)
-	current := !history && (permission || statusQuestion.MatchString(query))
+	choice := !history && asksChoice.MatchString(query)
+	var released time.Time
+	if !history && asksLiveVersion(query, names) {
+		for _, c := range ranked {
+			r := rows[c.i]
+			if r.releaseReport() && r.EvidenceThrough.After(released) {
+				released = r.EvidenceThrough
+			}
+		}
+	}
+	current := !history && (permission || choice || !released.IsZero() || statusQuestion.MatchString(query))
 	for i, c := range ranked {
 		r := rows[c.i]
 		if !history && r.Historical {
@@ -253,8 +263,19 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 					ranked[i].score *= 1.4
 				}
 			}
-			if provisional.MatchString(r.Text) && r.Kind != "conflict" {
+			// Preserve a pending choice as the answer to "did we choose?".
+			// A general preference is weaker than a decision on this issue.
+			if choice && (r.Section == "open" || r.Section == "decision" || r.Kind == "conflict" || choiceEvidence.MatchString(r.Text)) {
+				ranked[i].score *= 3
+			} else if provisional.MatchString(r.Text) && r.Kind != "conflict" {
 				ranked[i].score *= .58
+			}
+		}
+		if !released.IsZero() && r.Kind != "conflict" {
+			if r.releaseReport() && r.EvidenceThrough.Equal(released) {
+				ranked[i].score *= 3
+			} else if r.EvidenceThrough.Before(released.UTC().Truncate(24 * time.Hour)) {
+				ranked[i].score *= .35
 			}
 		}
 		if permission && explicitAuthority.MatchString(r.Text) {

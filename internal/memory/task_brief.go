@@ -130,6 +130,13 @@ func taskMatch(q OrientQuery, terms []string, hits []MemoryHit) bool {
 	if len(terms) == 0 || len(hits) == 0 {
 		return false
 	}
+	for _, name := range destinations(q.Task) {
+		if !slices.ContainsFunc(hits, func(h MemoryHit) bool {
+			return strings.Contains(" "+entityPhrase(h.Project+" "+sourceBody(h))+" ", name)
+		}) {
+			return false
+		}
+	}
 	if q.Project != "" || len(terms) == 1 {
 		return true
 	}

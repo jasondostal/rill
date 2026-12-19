@@ -59,8 +59,8 @@ def weak_question(index, task, features, ids, best):
     """A common topic can mask a missing name in an unscoped question.
 
     The scores are logits from the small local reranker, not probabilities.
-    Only apply the extra check to automatic context. Leave explicit search
-    and requests scoped by the caller alone.
+    Automatic context can abstain. In a broad explicit search the
+    result is a warning only, so the caller can check all the leads.
     """
     if best >= 0:
         return False
@@ -68,11 +68,22 @@ def weak_question(index, task, features, ids, best):
     # names the actual subject. Conversely, scattered words from a title
     # are poor evidence, even if all of them exist in the vocabulary.
     title = title_in_sources(index, task, ids)
-    weak = best < -7
+    # The quantized scorer varies with the candidate batch. Require
+    # corroboration across a band of low scores for both search paths.
+    weak = best <= -6
     if title is True and not weak:
         return False
-    if weak and max(features["cos"].max(), features["head"].max()) < 0.45:
-        return True
+    if weak:
+        similarity = max(features["cos"].max(), features["head"].max())
+        # A negative rerank and weak semantic similarity can mean a
+        # shared project name hid the absence of the question's subject.
+        # An exact phrase or a complete keyword match still deserves a look.
+        wanted = set(tokens(task))
+        if similarity < 0.55 and (similarity < 0.45 or len(wanted) >= 3) and (
+            title is not True
+            and not any(wanted <= set(tokens(index.notes[i].body)) for i in ids)
+        ):
+            return True
     if references_project(task, index.projects) or subjects(index, task):
         return False
     if title is False:

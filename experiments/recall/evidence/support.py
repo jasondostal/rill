@@ -115,3 +115,21 @@ def title_in_sources(index, task, ids):
             if any(" " + title + " " in source for title in labels):
                 return True
     return False
+
+
+_DESTINATION = re.compile(
+    r"(?i:\b(?:into|onto|via|through|using|on)\s+(?:the\s+)?)"
+    r"([A-Z][a-z][a-zA-Z0-9]{2,})\b"
+)
+
+
+def missing_destination(index, task, hits):
+    """Evidence for the project alone can't identify the requested target."""
+    requested = {w for name in _DESTINATION.findall(task) for w in tokens(name)}
+    if not requested:
+        return False
+    for h in hits:
+        n = index.notes[h.id]
+        if requested <= set(tokens(n.project + " " + n.body)):
+            return False
+    return True

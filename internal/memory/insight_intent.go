@@ -69,7 +69,7 @@ var (
 // solely on words like "ship" or "release". Allow originals that name
 // both versions, including comparisons and explicit renames.
 func requiredSubjects(query string, rows []insight) []string {
-	names := explicitNames(query)
+	names := append(explicitNames(query), destinations(query)...)
 	for _, match := range decimalVersion.FindAllStringSubmatch(query, -1) {
 		names = append(names, " "+entityPhrase(match[1])+" ")
 	}
@@ -108,4 +108,39 @@ func requiredSubjects(query string, rows []insight) []string {
 		}
 	}
 	return names
+}
+
+// A second name can qualify a decision about a known product. Permission
+// for one destination, platform or language cannot transfer to another.
+var namedDestination = regexp.MustCompile(`(?i:\b(?:into|onto|via|through|using|on)\s+(?:the\s+)?)([A-Z][a-z][a-zA-Z0-9]{2,})\b`)
+
+func destinations(query string) []string {
+	var names []string
+	for _, match := range namedDestination.FindAllStringSubmatch(query, -1) {
+		if name := strings.ToLower(match[1]); !keywordStop[name] {
+			names = append(names, " "+name+" ")
+		}
+	}
+	return names
+}
+
+var (
+	asksChoice        = regexp.MustCompile(`(?i)\b(?:did|has|have|was|were|actually)\b.*\b(?:chose|choose|chosen|pick(?:ed)?|agree(?:d)?|decide(?:d)?|approv(?:ed|e)|accept(?:ed)?|settle(?:d)?|select(?:ed)?)\b`)
+	choiceEvidence    = regexp.MustCompile(`(?i)\b(?:chose|chosen|picked|agreed|decided|accepted|selected|still pending|proposed|undecided|awaits?|has yet to|declined|rejected|withdrew|approved)\b`)
+	distributionTopic = regexp.MustCompile(`(?i)\b(?:version|build|release|live|deployed|in production|on (?:the )?(?:app )?store)\b`)
+	deliveryState     = regexp.MustCompile(`(?i)\b(?:live|shipped|released|deployed|ready for (?:sale|distribution)|in production|on sale|available (?:for download|on)|rolled out)\b`)
+)
+
+// For a question about the live release, compare reports of actual
+// distribution. A later mention of store preparation isn't a distribution.
+// A product can have changed filing labels, so compare across the caller's
+// eligible sources when the question names the product.
+func asksLiveVersion(query string, names []string) bool {
+	return len(names) > 0 && !decimalVersion.MatchString(query) && distributionTopic.MatchString(query) &&
+		(statusQuestion.MatchString(query) || deliveryState.MatchString(query))
+}
+
+func (r insight) releaseReport() bool {
+	return !r.Historical && (r.Section == "state" || r.Section == "outcome" || r.Section == "constraint" || r.Section == "decision") &&
+		decimalVersion.MatchString(r.Text) && deliveryState.MatchString(r.Text)
 }

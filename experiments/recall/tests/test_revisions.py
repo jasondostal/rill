@@ -113,6 +113,20 @@ class RevisionTests(unittest.TestCase):
             self.assertFalse(lead_answer(idx, task, ids, sig, False))
             self.assertEqual(lead_answer(idx, task, ids, sig, True), ids)
 
+    def test_weak_scores_with_a_shared_topic_need_evidence_in_one_note(self):
+        idx = self.history(
+            note(1, "The club chose a new design for the garden."),
+            note(2, "A bakery in town has a patio."),
+            note(3, "The club chose a new design for the patio."),
+        )
+        sig = {"cos": np.array([0.4]), "head": np.array([0.5])}
+        q = "Did the club choose a new design for the patio?"
+        self.assertTrue(weak_question(idx, q, sig, [1, 2], -6.0))
+        self.assertFalse(weak_question(idx, q, sig, [1, 2], 1.0))
+        self.assertFalse(weak_question(
+            idx, "The club chose a new design for the patio?", sig, [1, 2, 3], -6.0
+        ))
+
     def test_lookup_carries_version_matches_without_truncating_the_tail(self):
         idx = self.history(
             note(1, "Maple launch"),
