@@ -165,3 +165,102 @@ def named_release(index, task, direct, shown, via, *, lookup=False):
         for i in (first, latest)
         if i not in keep
     }
+
+# A question about the origin of a project often uses its current name,
+# while the design decision predates that name. Keep both originals.
+_ORIGIN = re.compile(
+    r"\b(?:inspir(?:e[ds]?|ation)|motiv(?:ate[ds]?|ation)|prompted|origins?|"
+    r"original(?:ly)?|first (?:version|release|plan|design)|"
+    r"(?:why|how) .{0,45}\b(?:start(?:ed)?|beg[ai]n|build|create))\b",
+    re.I,
+)
+_INTENT = re.compile(
+    r"\b(?:decided to|started (?:as|to|building)|began (?:as|to|building)|"
+    r"original (?:plan|goal|purpose)|inspired by|motivated by|to replace)\b",
+    re.I,
+)
+
+
+def origin_sources(index, task):
+    if not _ORIGIN.search(task) or re.search(_NUMBER, task):
+        return None
+    matches = [r for r in index.names if re.search(literal(r.name), task)]
+    if len(matches) != 1:
+        return None
+    declaration = matches[0]
+    named = index.notes[declaration.source]
+    if not named.project:
+        return None
+    subject = re.compile(literal(declaration.subject), re.I)
+    prior = [
+        i for i in index.ids[:index.position[named.id]]
+        if index.notes[i].project == named.project
+        and subject.search(index.notes[i].lead)
+    ]
+    if len(prior) < 2:
+        return None
+    basis = [i for i in prior if _INTENT.search(index.notes[i].lead)]
+    if not basis:
+        return None
+    return named.id, basis[:2]
+
+
+_ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
+_BUILD = re.compile(
+    rf"\b(?:({'|'.join(_ORDINALS)}|[1-9][0-9]*(?:st|nd|rd|th))"
+    rf"(?:\s+v?{_NUMBER})?\s+build|build\s*#?([1-9][0-9]*))\b",
+    re.I,
+)
+
+
+def exact_build(index, task, direct):
+    """Bind a stated build number to a matching product and release."""
+    builds = _BUILD.findall(task)
+    versions = set(re.findall(rf"\bv?({_NUMBER})", task, re.I))
+    if len(builds) != 1 or len(versions) != 1:
+        return None
+    ordinal, numeric = builds[0]
+    ordinal = ordinal.casefold()
+    if ordinal in _ORDINALS:
+        numeric = str(_ORDINALS.index(ordinal) + 1)
+    elif ordinal:
+        numeric = ordinal[:-2]
+    number = versions.pop()
+    suffix = re.compile(rf"\s*(?:\({numeric}\)|[,:-]?\s*build\s*#?{numeric}\b)", re.I)
+    groups = defaultdict(list)
+    for i in direct:
+        lead = index.notes[i].lead[:250]
+        for match in _VERSION.finditer(lead):
+            title, version = match.groups()
+            if (
+                version == number
+                and suffix.match(lead, match.end())
+                and title.casefold() not in {"build", "beta", "version", "release"}
+                and re.search(literal(title), task, re.I)
+            ):
+                groups[title.casefold()].append(i)
+    if len(groups) != 1:
+        return None
+    matches = next(iter(groups.values()))
+    if any(not same_scope(index, matches[0], i) for i in matches):
+        return None
+    # Preparation and an on-device observation establish different
+    # things from an actual distribution. Prefer a direct distribution
+    # report when that is the event being asked about.
+    if re.search(r"\b(?:ship(?:ped)?|sent|released?|distributed?|submitted?|review)\b", task, re.I):
+        reports = [
+            i for i in matches
+            if re.search(
+                r"\b(?:shipped|went live|was (?:sent|released|distributed|submitted|rejected|approved)|passed review)\b",
+                index.notes[i].lead.split(". ", 1)[0], re.I,
+            )
+        ]
+        if reports:
+            matches = reports
+    if len(matches) == 1:
+        return matches[0]
+    # Multiple filings can describe exactly that build, e.g. a rollout
+    # and an unrelated observation on a test phone. Compare the question
+    # to those filings before using the recording date as a tiebreaker.
+    scores = index.cross(task, matches)
+    return max(matches, key=lambda i: (scores[i], index.position[i]))

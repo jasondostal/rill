@@ -16,9 +16,9 @@ from .candidates import (
 from .history import milestones
 from .index import order, plausible
 from .search import PRIMARY, TASK_CHARS, TASK_HITS, dated_order, pack
-from .support import references_project, subjects
+from .support import references_project, subjects, title_in_sources
 from .terms import lexical, terms, tokens
-from .titles import add_naming, former_subject, named_release
+from .titles import exact_build, add_naming, former_subject, named_release, origin_sources
 
 
 def sufficient(index, task, features):
@@ -64,11 +64,19 @@ def weak_question(index, task, features, ids, best):
     """
     if best >= 0:
         return False
+    # A verb in the question may be missing even when the leading note
+    # names the actual subject. Conversely, scattered words from a title
+    # are poor evidence, even if all of them exist in the vocabulary.
+    title = title_in_sources(index, task, ids)
     weak = best < -7
+    if title is True and not weak:
+        return False
     if weak and max(features["cos"].max(), features["head"].max()) < 0.45:
         return True
     if references_project(task, index.projects) or subjects(index, task):
         return False
+    if title is False:
+        return True
     # A question can include ordinary action words missing from the
     # notes, even when a phrase and the semantic match agree on its topic.
     if not weak and max(features["cos"].max(), features["head"].max()) >= 0.55:
@@ -130,7 +138,7 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
             briefing=True,
         )
     f = index.features(task)
-    naming = former_subject(index, task) if k >= PRIMARY else None
+    naming = (origin_sources(index, task) or former_subject(index, task)) if k >= PRIMARY else None
     if not sufficient(index, task, f):
         if not naming:
             return []
@@ -157,6 +165,10 @@ def brief(index, task, links=(), *, k=TASK_HITS, budget=TASK_CHARS, scoped=False
         if not naming:
             ids, via = named_release(index, task, direct, ids, via)
             ids = lead_answer(index, task, ids, f, scoped)
+            build = exact_build(index, task, direct)
+            if ids and build is not None:
+                ids = list(dict.fromkeys([build, *ids]))[:PRIMARY]
+                via[build] = ("exact build", None)
         # An outcome under the name in the request takes precedence over
         # expanding that name to notes about the initial design.
         if event := milestones(index, task, direct, ids, via):

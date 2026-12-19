@@ -13,7 +13,10 @@ from evidence.candidates import (
 from evidence.client import rank_sources
 from evidence.index import Index
 from evidence.search import TASK_CHARS, TASK_HITS, pack
-from evidence.titles import declarations, former_subject, named_release, same_scope
+from evidence.titles import (
+    declarations, exact_build, former_subject, named_release, origin_sources, same_scope,
+)
+from evidence.support import title_in_sources
 
 
 class TitleTests(unittest.TestCase):
@@ -233,3 +236,48 @@ class TitleTests(unittest.TestCase):
         self.assertEqual(
             rank("trail", {6: ("same version, latest filing", 1)}), [1, 2, 6, 4, 8]
         )
+
+    def test_titles_are_not_a_bag_of_words(self):
+        idx = self.index(
+            note(1, "Willow was distributed privately.", "trees"),
+            note(2, "The old book project is named Harbor.", "books"),
+            note(3, "The Winding Road exhibit is delayed.", "other"),
+        )
+        self.assertIs(title_in_sources(idx, "Did Willow Harbor ship?", [1, 2]), False)
+        self.assertIs(title_in_sources(idx, "What is Winding Road?", [3]), True)
+        self.assertIsNone(title_in_sources(idx, "Which road is winding?", [3]))
+
+    def test_origin_under_former_name(self):
+        idx = self.index(
+            note(1, "We decided to build a private lake trail.", "other"),
+            note(2, "We decided to create the lake trail to replace the old track.", "north"),
+            note(3, "The lake trail will be open.", "north"),
+            note(4, "The lake trail's working name is Pine.", "north"),
+            note(5, "We decided to relocate the lake trail.", "north"),
+        )
+        self.assertEqual(origin_sources(idx, "What inspired Pine?"), (4, [2]))
+        self.assertIsNone(origin_sources(idx, "Where is Pine open?"))
+        self.assertIsNone(origin_sources(idx, "What inspired Pine 2.0?"))
+        self.assertIsNone(origin_sources(idx, "What inspired Pinecone?"))
+        ambiguous = self.index(*idx.notes.values(), note(6, "The hill road's working name is Pine."))
+        self.assertIsNone(origin_sources(ambiguous, "What inspired Pine?"))
+
+    def test_build_numbers_require_the_same_title_and_version(self):
+        idx = self.index(
+            note(1, "Green 2.0 (6) is private.", "green"),
+            note(2, "Green 2.1 (6) passed.", "green"),
+            note(3, "Green 2.0 (60) is in review.", "green"),
+            note(4, "Hill 2.0 (6) went live.", "hill"),
+        )
+        for query in ["Was Green's sixth 2.0 build private?", "Green v2.0 build 6", "6th build of Green 2.0"]:
+            self.assertEqual(exact_build(idx, query, [4, 2, 3, 1]), 1, query)
+        for query in ["Was the sixth 2.0 build private?", "Green 2.0 build 9", "Green 2.0 build 6 or build 60?", "Green 2.0"]:
+            self.assertIsNone(exact_build(idx, query, [4, 2, 3, 1]), query)
+
+    def test_prepare_and_phone_tests_are_not_release_evidence(self):
+        idx = self.index(
+            note(1, "Sea 1.1 (7) was prepared. The previous beta was released.", "sea"),
+            note(2, "Sea 1.1 (7) was distributed to staff.", "sea"),
+            note(3, "During Sea 1.1 (7) we found a layout issue.", "sea"),
+        )
+        self.assertEqual(exact_build(idx, "Was Sea 1.1 build 7 submitted for review?", [1, 3, 2]), 2)

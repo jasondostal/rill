@@ -17,7 +17,7 @@ from .history import milestones
 from .index import order, plausible
 from .passages import detail
 from .terms import lexical
-from .titles import former_subject, named_release
+from .titles import exact_build, former_subject, named_release, origin_sources
 from .preferences import preference_order
 from .revisions import prioritize_change
 
@@ -194,6 +194,13 @@ def recall(index, query, links=(), *, strategy="nearby", k=3, budget=2600):
             )
             if event:
                 ids, why = event
+            elif k >= 3 and (origin := origin_sources(index, query)):
+                witness, choices = origin
+                ids = list(dict.fromkeys([witness, *choices, *ids]))
+                why[witness] = ("naming source", None)
+                for target in choices:
+                    if target != ids[0]:
+                        why[target] = ("earlier design under prior name", witness)
             elif (
                 k >= 3
                 and ids
@@ -205,6 +212,10 @@ def recall(index, query, links=(), *, strategy="nearby", k=3, budget=2600):
                     why[witness] = ("naming source", None)
             if k >= 3:
                 ids, why = cover_question(index, query, direct, ids, why)
+            build = exact_build(index, query, direct)
+            if build is not None:
+                ids = list(dict.fromkeys([build, *ids]))
+                why[build] = ("exact build", None)
             if strategy == "changes":
                 ids, why = trace_changes(index, ids, why, links)
         elif strategy in {"nearby", "linked", "enriched", "raw"}:

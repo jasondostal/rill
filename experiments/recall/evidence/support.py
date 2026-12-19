@@ -92,3 +92,26 @@ def suppress_brief(index, task, unfamiliar):
     return not (
         references_project(separate, index.projects) or subjects(index, separate)
     )
+
+
+def title_in_sources(index, task, ids):
+    """Check a multiword title as a unit, even when every word is familiar.
+
+    Use the selected evidence only. A question about a new product must
+    not silently borrow the history of other products on the same platform.
+    None means there is no title to check.
+    """
+    labels = []
+    for match in _NAME.finditer(task):
+        words = tokens(match[0])
+        if len(words) > 1:
+            labels.append(" ".join(words))
+    if not labels:
+        return None
+    for key in ids:
+        n = index.notes[key]
+        for text in (n.project, n.body):
+            source = " " + " ".join(tokens(text)) + " "
+            if any(" " + title + " " in source for title in labels):
+                return True
+    return False
