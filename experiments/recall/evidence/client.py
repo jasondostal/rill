@@ -4,7 +4,7 @@ from dataclasses import asdict
 from typing import Any, Literal
 
 from .passages import connections
-from .search import TASK_CHARS, TASK_HITS, literal_matches, scored_recall
+from .search import PRIMARY, TASK_CHARS, TASK_HITS, literal_matches, scored_recall
 from .support import missing_destination, suppress_brief, topic_only, unmatched, unseen_names
 from .titles import supports_origin
 from .work import brief, sufficient, weak_question
@@ -45,16 +45,17 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
                 or (names and suppress_brief(idx, task, names))
                 or not sufficient(idx, task, features)
                 or (best is not None and weak_question(
-                    idx, task, features, [h.id for h in hits], best
+                    idx, task, features, [h.id for h in hits[:PRIMARY]], best
                 ))
             )
     else:
         raise ValueError("unknown mode")
     checked = bool(hits) and (mode == "orient" or strategy == "dated")
-    only = checked and topic_only(idx, task, hits, scoped)
-    if only and not names and supports_origin(idx, task, hits):
+    leading = hits[:PRIMARY] if mode == "recall" else hits
+    only = checked and topic_only(idx, task, leading, scoped)
+    if only and not names and supports_origin(idx, task, leading):
         only = False
-    if only or (checked and missing_destination(idx, task, hits)):
+    if only or (checked and missing_destination(idx, task, leading)):
         suppress = True
         if mode == "orient":
             hits = []

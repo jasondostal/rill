@@ -189,10 +189,10 @@ def scored_recall(index, query, links=(), *, strategy, k, budget):
         if not plausible(index, query, f):
             return [], f, None
         if strategy in {"dated", "changes"}:
-            ids = rerank_pool(index, query, f["raw"], k)
+            direct = [index.ids[j] for j in order(f["raw"], 32)]
+            ids = rerank_pool(index, query, f["raw"], direct)
             scores = index.cross(query, ids)
             best = max(scores.values(), default=None)
-            direct = [index.ids[j] for j in order(f["raw"], 32)]
             ids, why = dated_order(index, query, direct, scores)
             ids, why = named_release(index, query, direct, ids, why, lookup=True)
             event = (
@@ -232,6 +232,10 @@ def scored_recall(index, query, links=(), *, strategy, k, budget):
                 why[build] = ("exact build", None)
             if strategy == "changes":
                 ids, why = trace_changes(index, ids, why, links)
+            # A wider client window should show more leads without
+            # replacing the ranking pool used for the first page.
+            if k > len(ids):
+                ids = list(dict.fromkeys([*ids, *direct]))
         elif strategy in {"nearby", "linked", "enriched", "raw"}:
             ids, why = ranks(
                 index,

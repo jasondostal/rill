@@ -11,7 +11,7 @@ from evidence.candidates import (
     rerank_pool,
     trace_changes,
 )
-from evidence.client import inspect_source, search
+from evidence.client import inspect_source, rank_sources, search
 from evidence.compare import Link
 from evidence.index import Note
 from evidence.journal import Journal, fingerprint, replay
@@ -503,14 +503,22 @@ class EvidenceTests(unittest.TestCase):
         )
         idx, _ = self.ws.view()
         scores = np.arange(25, 0, -1, dtype=float)
-        for query, limit, size in [
-            ("Lake status", 3, 8),
-            ("Lake 1.2 status", 3, 24),
-            ("Lake status", 10, 24),
+        for query, size in [
+            ("Lake status", 8),
+            ("Lake 1.2 status", 24),
         ]:
-            pool = rerank_pool(idx, query, scores, limit)
+            pool = rerank_pool(idx, query, scores, idx.ids)
             self.assertEqual(len(set(pool)), size)
             self.assertEqual(pool[:2], [1, 2])
+            pages = []
+            for k in (5, 10, 12):
+                hits, _, weak, only = rank_sources(
+                    idx, (), query, "recall", False, "dated", 6000, k
+                )
+                self.assertEqual(len({h.id for h in hits}), k)
+                pages.append(([h.id for h in hits], weak, only))
+            for ids, weak, only in pages[1:]:
+                self.assertEqual((ids[:5], weak, only), pages[0])
         self.assertEqual(idx.by_time("Lake 1.2 status", {1: 3, 2: 3, 3: 3})[0], 1)
         self.assertEqual(idx.by_time("Lake 1.20 status", {1: 3, 2: 3, 3: 3})[0], 2)
 

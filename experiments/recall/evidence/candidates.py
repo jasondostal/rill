@@ -286,10 +286,9 @@ def cover_missing(index, task, scores, ids, via, *, unscoped=False):
     }
 
 
-def rerank_pool(index, query, scores, k):
+def rerank_pool(index, query, scores, direct):
     """Search deeper when multiple release notes can share a version number."""
-    direct = [index.ids[j] for j in order(scores, 32)]
-    if k > 8 or versions(query):
+    if versions(query):
         return direct[:24]
     ids, via = select(index, direct)
     ids, _ = cover_missing(index, query, scores, ids, via)
