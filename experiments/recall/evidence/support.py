@@ -146,6 +146,22 @@ _FRAME = frozenset(
 _ALTERNATIVE = re.compile(r"\b(?:instead of|rather than|as opposed to)\b", re.I)
 
 
+def _topic_root(word):
+    # Group common inflections so "display" matches "displaying" and a
+    # repeated word counts only once. Keep short roots and identifiers
+    # intact. In particular "using" should not match a mention of "US".
+    if word.isalpha() and len(word) >= 5:
+        if len(word) >= 6 and word.endswith(("ied", "ies")):
+            return word[:-3] + "y"
+        if len(word) >= 7 and word.endswith("ing"):
+            return word[:-3]
+        if len(word) >= 6 and word.endswith("ed"):
+            return word[:-2]
+        if word.endswith("s") and not word.endswith(("ss", "us", "is")):
+            return word[:-1]
+    return word
+
+
 def topic_only(index, task, hits, scoped):
     """Check the rest of the question independently of the shared name.
 
@@ -217,19 +233,11 @@ def topic_only(index, task, hits, scoped):
     detail = [w for w in rest if len(index.ids) < 20 or index.idf.get(w, 10) > 1.6]
     if len(set(detail)) < 2:
         return False
-    # Count a singular and its regular plural as one clue.
-    stems = {
-        (
-            w[:-1]
-            if len(w) >= 5 and w.endswith("s") and not w.endswith(("ss", "us", "is"))
-            else w
-        )
-        for w in rest
-    }
+    stems = {_topic_root(w) for w in rest}
     positions = []
     for pos, body, tags in rows:
         if anchor <= body or anchor <= tags:
-            if sum(w in body or (len(w) >= 4 and w + "s" in body) for w in stems) >= 2:
+            if len(stems.intersection(_topic_root(w) for w in body)) >= 2:
                 return False
             positions.append(pos)
     if not positions:

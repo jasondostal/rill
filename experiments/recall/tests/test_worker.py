@@ -135,6 +135,30 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn("topic_only", answer)
         self.assertTrue(self.worker.handle(req | dict(query="What is Pine?"))["hits"])
 
+    def test_inflected_topic_requires_evidence_in_the_same_subject(self):
+        self.load(
+            "Pine agreed to displaying restored photographs.",
+            "Pine has new wooden floors. The private company has public-use rules.",
+            "Pine has no tickets left.",
+            "Lake approved installing brass railings.",
+        )
+        for mode in ("orient", "recall"):
+            req = dict(mode=mode, view=1, seq=2, k=5)
+            shown = self.worker.handle(
+                req | dict(query="Can Pine display photographs?")
+            )
+            self.assertIn(1, shown["hits"])
+            self.assertNotIn("topic_only", shown)
+            for query in (
+                "Can Pine install railings?",
+                "Which catering company is Pine using?",
+                "Will Pine display photos by displaying them on billboards?",
+            ):
+                wrong = self.worker.handle(req | dict(query=query))
+                self.assertTrue(wrong["topic_only"], query)
+                if mode == "orient":
+                    self.assertFalse(wrong["hits"])
+
     def test_repeated_unfiled_name_is_not_the_subject_of_every_question(self):
         self.load("Pine opens at noon.", "Pine sells prints.", "Pine is in Denver.")
         req = dict(
