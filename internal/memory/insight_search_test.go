@@ -230,6 +230,18 @@ func TestConditionNeedsEvidenceFromOneOriginal(t *testing.T) {
 	}
 }
 
+func TestComparisonUsesTheSameTermAsTheQuestion(t *testing.T) {
+	for _, wording := range []string{"compare", "compares", "compared", "comparing", "comparison", "comparisons"} {
+		words := insightTerms(wording)
+		if len(words) != 1 || !words["compare"] {
+			t.Errorf("unexpected terms for %q: %v", wording, words)
+		}
+	}
+	if insightTerms("comparable")["compare"] {
+		t.Error("comparable alone does not describe a comparison")
+	}
+}
+
 func TestEarlierEventReportCanOutrankUnrelatedCurrentStatus(t *testing.T) {
 	claim := func(id, text, object string) insight {
 		return convertFact(dream.Page{Project: "gallery"}, dream.Fact{Scope: "Gallery", Subject: "Gallery", Object: object, Text: text,

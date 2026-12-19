@@ -29,6 +29,8 @@ func insightTerms(text string) map[string]bool {
 			w = "note"
 		case "assumed", "assuming", "assumes":
 			w = "assume"
+		case "compares", "compared", "comparing", "comparison", "comparisons":
+			w = "compare"
 		case "compiled", "compiling", "compiles":
 			w = "compile"
 		case "applied", "applying", "applies":
