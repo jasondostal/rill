@@ -299,6 +299,7 @@ func (s *Store) EditMemory(ctx context.Context, memID string, patch EditMemoryPa
 		return nil, fmt.Errorf("update memory: %w", err)
 	}
 
+	s.wakeDreams()
 	if contentChanged {
 		for _, e := range before.MentionedEntities {
 			_ = s.recomputeDerivedCard(ctx, e.ID)

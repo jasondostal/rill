@@ -28,7 +28,7 @@ func wipeV3(t *testing.T, c *Client) {
 	t.Helper()
 	ctx := context.Background()
 	tables := []string{
-		"dream_head", "dream_finding", "dream_output", "dream_run",
+		"dream_page", "dream_retry", "dream_meter", "dream_head", "dream_finding", "dream_output", "dream_run",
 		"memory_event", "memory", "mentions", "assertion", "version_is",
 		"works_on", "uses", "prefers", "works_at", "depends_on", "part_of",
 		"person", "project", "tool", "organization", "place", "preference", "concept",

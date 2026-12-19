@@ -35,6 +35,7 @@ type RecallSignal struct {
 }
 
 type RecallTrace struct {
+	Support     string         `json:"included_source,omitempty"`
 	Candidates  map[string]int `json:"candidates"`
 	Unavailable []string       `json:"unavailable,omitempty"`
 }
@@ -78,6 +79,7 @@ type EntityHit struct {
 
 // RecallResult is the return value of Recall().
 type RecallResult struct {
+	Caution  string          `json:"caution,omitempty"`
 	Trace    *RecallTrace    `json:"trace,omitempty"`
 	Findings []RecallFinding `json:"findings,omitempty"`
 	Memories []MemoryHit     `json:"memories"`
@@ -150,25 +152,33 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 	} else {
 		close(done)
 	}
+	// Run the independent text and local model searches together.
+	// A short local answer already exhausted the distinct sources, so
+	// discard keyword copies (and errors from that unused path).
+	var fromLocal chan localResult
+	if s.local != nil {
+		fromLocal = make(chan localResult, 1)
+		go func() {
+			fromLocal <- s.local.rank(ctx, q.where(""), "recall", q.Query, q.Project != "", max(defaultRecallK, q.K))
+		}()
+	}
+	lexical, lexicalErr := s.recallByFTS(ctx, q.Query, pool, q)
+	var weak bool
 	var local []MemoryHit
 	var identifier [2]string
 	var checkEarlier []string
-	if s.local != nil {
-		got := s.local.rank(ctx, q.where(""), "recall", q.Query, q.Project != "", max(defaultRecallK, q.K))
+	if fromLocal != nil {
+		got := <-fromLocal
 		if got.err != nil {
 			degraded("local", nil)
 		} else {
-			local, identifier = got.hits, got.identifier
+			local, identifier, weak = got.hits, got.identifier, got.weak
 			checkEarlier = got.checkEarlier
 			trace.Candidates["local"] = len(local)
+			if len(local) > 0 && len(local) < min(max(defaultRecallK, q.K), 12) {
+				lexical, lexicalErr = nil, nil
+			}
 		}
-	}
-	// A short nonempty local list exhausts the distinct sources. Do not
-	// fill its empty slots with copies of the same note from keyword search.
-	var lexical []MemoryHit
-	var lexicalErr error
-	if len(local) == 0 || len(local) >= min(max(defaultRecallK, q.K), 12) {
-		lexical, lexicalErr = s.recallByFTS(ctx, q.Query, pool, q)
 	}
 	<-done
 	if ctx.Err() != nil {
@@ -188,10 +198,15 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 	}
 	seeds := rankLists(direct, RecallQuery{K: graphSeedCount}, time.Time{})
 	at := now()
-	graph, err := s.graphCandidates(ctx, q, seeds, at, pool)
-	if err != nil {
-		degraded("graph", err)
-	}
+	// Both traversals start from the direct evidence. Only the final
+	// fusion depends on both. Keep all mutable ranking state on this goroutine.
+	var graph rankedList
+	var graphErr error
+	expansion := make(chan struct{})
+	go func() {
+		defer close(expansion)
+		graph, graphErr = s.graphCandidates(ctx, q, seeds, at, pool)
+	}()
 	var citations rankedList
 	var findings []Finding
 	if s.Freeform() && !q.filteredEvidence() {
@@ -205,6 +220,7 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 		}
 		evidence, err := s.publishedEvidence(ctx, q.Project, q.Query, anchors...)
 		if err != nil {
+			<-expansion
 			return nil, err
 		}
 		if len(evidence.findings) > 0 {
@@ -215,9 +231,27 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 			reports, findings = evidence.compareDirect(ranked, checkEarlier)
 			result.Findings = reports[:min(q.K, len(reports))]
 		}
+		automatic, err := s.insights(ctx, q.Project, true)
+		if err != nil {
+			degraded("consolidation", nil)
+		} else {
+			for _, claim := range relevantInsights(q.Query, automatic, anchors, q.K) {
+				if len(result.Findings) >= q.K {
+					break
+				}
+				result.Findings = append(result.Findings, claim.RecallFinding)
+				if voter, use := claim.vote(anchors); use {
+					findings = append(findings, voter)
+				}
+			}
+		}
 		citations = linkedEvidence(findings, pool)
 	}
 
+	<-expansion
+	if graphErr != nil {
+		degraded("graph", graphErr)
+	}
 	// Load indirect hits in one query, with exactly the same eligibility
 	// conditions as semantic and keyword recall.
 	if err := s.loadCandidates(ctx, q, &graph, &citations); err != nil {
@@ -233,8 +267,19 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 			trace.Candidates[list.name] = len(list.hits)
 		}
 	}
-	result.Memories = rankRecall(direct, graph, citations, q, at)
+	window := q
+	if len(result.Findings) > 0 && result.Findings[0].Relation != nil {
+		window.K = 0
+	}
+	result.Memories = rankRecall(direct, graph, citations, window, at)
+	if window.K == 0 {
+		trace.Support = includeSupport(result.Memories, result.Findings[0], q.K)
+		result.Memories = result.Memories[:min(q.K, len(result.Memories))]
+	}
 	if len(result.Memories) > 0 {
+		if weak && len(result.Findings) == 0 && !graph.exactEntity {
+			result.Caution = "Weak matches. Check the original notes before relying on these leads. A similar topic does not establish a decision."
+		}
 		ents, err := s.entitiesMentionedBy(ctx, result.Memories)
 		if err != nil {
 			degraded("entities", err)

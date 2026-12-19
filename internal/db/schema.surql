@@ -59,6 +59,7 @@ DEFINE FIELD IF NOT EXISTS body        ON memory_event TYPE option<string> READO
 DEFINE FIELD IF NOT EXISTS patch       ON memory_event TYPE option<string> READONLY;
 DEFINE FIELD IF NOT EXISTS channel     ON memory_event TYPE option<string> READONLY;
 DEFINE FIELD IF NOT EXISTS caller      ON memory_event TYPE option<string> READONLY;
+DEFINE FIELD IF NOT EXISTS sender      ON memory_event TYPE option<string> READONLY;
 DEFINE FIELD IF NOT EXISTS model       ON memory_event TYPE option<string> READONLY;
 DEFINE FIELD IF NOT EXISTS harness     ON memory_event TYPE option<string> READONLY;
 DEFINE FIELD IF NOT EXISTS project     ON memory_event TYPE option<string> READONLY;
@@ -77,6 +78,31 @@ DEFINE INDEX IF NOT EXISTS idx_memory_fts_details ON memory FIELDS details FULLT
 
 -- Trial dreaming. Manifests reference exact revisions. A separate publication
 -- pointer selects one reviewed run per scope. Derived text never enters memory.
+-- Automatic reviews are independent of the operator-published profile.
+-- An immutable report includes a revision manifest and quoted passages.
+-- Administrative withdrawal changes visibility only.
+DEFINE TABLE IF NOT EXISTS dream_page SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS project ON dream_page TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS report ON dream_page TYPE string READONLY;
+DEFINE FIELD IF NOT EXISTS published_at ON dream_page TYPE datetime READONLY;
+DEFINE FIELD IF NOT EXISTS hidden ON dream_page TYPE bool DEFAULT false;
+DEFINE INDEX IF NOT EXISTS idx_dream_page_scope ON dream_page FIELDS project, published_at;
+
+-- Integer microdollar reservations survive timeouts and process restarts.
+DEFINE TABLE IF NOT EXISTS dream_meter SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS day ON dream_meter TYPE string;
+DEFINE FIELD IF NOT EXISTS used ON dream_meter TYPE int DEFAULT 0;
+DEFINE FIELD IF NOT EXISTS total ON dream_meter TYPE int DEFAULT 0;
+DEFINE FIELD IF NOT EXISTS calls ON dream_meter TYPE int DEFAULT 0;
+DEFINE FIELD IF NOT EXISTS owner ON dream_meter TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS lease ON dream_meter TYPE option<datetime>;
+
+-- Per-batch holds contain no prompt, response or upstream error text.
+DEFINE TABLE IF NOT EXISTS dream_retry SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS issue ON dream_retry TYPE string;
+DEFINE FIELD IF NOT EXISTS attempts ON dream_retry TYPE int;
+DEFINE FIELD IF NOT EXISTS retry_at ON dream_retry TYPE option<datetime>;
+
 DEFINE TABLE IF NOT EXISTS dream_run SCHEMAFULL;
 DEFINE FIELD IF NOT EXISTS project ON dream_run TYPE string READONLY;
 DEFINE FIELD IF NOT EXISTS cutoff ON dream_run TYPE datetime READONLY;

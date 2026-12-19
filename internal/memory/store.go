@@ -24,6 +24,7 @@ type Embedder interface {
 // (Remember, Recall, EditCard, Promote, Demote, Forget, Orient) are
 // methods on Store.
 type Store struct {
+	auto     *consolidation
 	local    *localRanker
 	db       *Client
 	embedder Embedder
@@ -42,7 +43,7 @@ func New(db *Client, embedder Embedder) *Store {
 // key alone must never opt raw notes into remote processing.
 func NewFromEnv() *Store {
 	db := NewClient(ConfigFromEnv())
-	if os.Getenv("RILL_LOCAL_RECALL_DIR") != "" || os.Getenv("RILL_FREEFORM_EMBEDDINGS") != "1" {
+	if os.Getenv("RILL_LOCAL_RECALL_DIR") != "" || os.Getenv("RILL_DREAM_POLICY_FILE") != "" || os.Getenv("RILL_FREEFORM_EMBEDDINGS") != "1" {
 		rilllog.Logger().Info("free-form capture enabled, local retrieval only")
 		return NewFreeform(db, nil)
 	}

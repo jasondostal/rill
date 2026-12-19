@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jasondostal/rill/internal/dream"
 )
 
 func topicTerms(query string) map[string]bool {
@@ -47,7 +49,9 @@ func (s *Store) publishedEvidence(ctx context.Context, project, query string, se
 	// matched source notes even if the wording differs.
 	active := "run_id IN (SELECT VALUE run_id FROM dream_head" + filter + ")"
 	stmt := "SELECT * FROM dream_finding WHERE " + active + " ORDER BY ordinal ASC;"
-	if query != "" {
+	if project == "" && asksAboutWork(query) {
+		stmt = "SELECT * FROM dream_finding WHERE project = '' AND section = 'working_relationship' AND " + active + " ORDER BY ordinal ASC;"
+	} else if query != "" {
 		stmt = fmt.Sprintf(`SELECT *, (search::score(1) + search::score(2)) AS relevance FROM dream_finding
 			WHERE (text @1@ %[1]s OR scope @2@ %[1]s) AND %[2]s ORDER BY relevance DESC, ordinal ASC, run_id ASC;`, EscapeStr(query), active)
 	}
@@ -92,6 +96,9 @@ func (s *Store) publishedEvidence(ctx context.Context, project, query string, se
 // RecallFinding preserves the published interpretation and its original
 // citations. The extra fields describe this read and never enter a draft.
 type RecallFinding struct {
+	Historical bool          `json:"historical,omitempty"`
+	Relation   *Relation     `json:"relation,omitempty"`
+	Quotes     []dream.Quote `json:"quotes,omitempty"`
 	Finding
 	EvidenceThrough time.Time      `json:"evidence_through"`
 	NewerEvidence   []string       `json:"newer_evidence,omitempty"`

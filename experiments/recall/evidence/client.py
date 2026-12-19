@@ -4,13 +4,13 @@ from dataclasses import asdict
 from typing import Any, Literal
 
 from .passages import connections
-from .search import TASK_CHARS, TASK_HITS, literal_matches, recall
+from .search import TASK_CHARS, TASK_HITS, literal_matches, scored_recall
 from .support import suppress_brief, unmatched, unseen_names
-from .work import brief
+from .work import brief, sufficient, weak_question
 
 
 def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
-    """Rank only a previously filtered view. Both transports use the same gate."""
+    """The last result flags weak evidence. Only automatic briefing abstains."""
     names = unseen_names(task, idx.vocabulary)
     suppress = bool(
         names and mode == "orient" and not scoped and suppress_brief(idx, task, names)
@@ -28,7 +28,7 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
         )
     elif mode == "recall":
         limits = {"text": 5, "changes": 5, "detail": 2}
-        hits = recall(
+        hits, features, best = scored_recall(
             idx,
             task,
             links,
@@ -36,6 +36,17 @@ def rank_sources(idx, links, task, mode, scoped, strategy, budget, k):
             k=limits.get(strategy, 3) if k is None else k,
             budget=budget,
         )
+        if strategy == "dated" and idx.model is not None and not scoped:
+            # The caller asked to search, so retain the full result list.
+            # A separately reviewed relationship may still answer the question.
+            suppress = bool(
+                not hits
+                or (names and suppress_brief(idx, task, names))
+                or not sufficient(idx, task, features)
+                or (best is not None and weak_question(
+                    idx, task, features, [h.id for h in hits], best
+                ))
+            )
     else:
         raise ValueError("unknown mode")
     return hits, names, suppress
@@ -99,9 +110,11 @@ def search(
         output["scope_warning"] = (
             "Skipped automatic briefing because a possible name is unfamiliar. "
             "Use recall to search explicitly or supply a known project."
-            if suppress
+            if suppress and mode == "orient"
             else "Possible unfamiliar name. Do not transfer facts across projects."
         )
+    if suppress and mode == "recall" and sources:
+        output["caution"] = "Weak matches. Check the original notes before relying on these leads."
     return output | ws.store.context()
 
 

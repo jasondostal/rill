@@ -98,15 +98,19 @@ func (s *Store) Capture(ctx context.Context, text string) (*CaptureResult, error
 
 func eventInsert(ctx context.Context, id, action string, ts time.Time, body, patch string) (string, string) {
 	src, _ := ctx.Value(sourceKey{}).(Source)
-	caller := ""
-	if who := auth.IdentityFromContext(ctx); who.Name != "" {
+	caller, sender := "", ""
+	who := auth.IdentityFromContext(ctx)
+	if who.Name != "" {
 		caller = who.Type + "/" + who.Name
+	}
+	if who.Type == "bearer" && strings.HasPrefix(who.TokenID, "auth_token:") {
+		sender = who.TokenID
 	}
 	eventID := "memory_event:" + strings.TrimPrefix(newMemoryID(ts), "memory:")
 	return eventID, fmt.Sprintf(`CREATE %s SET memory_id = %s, action = %s, recorded_at = %s,
-        body = %s, patch = %s, channel = %s, caller = %s, model = %s, harness = %s, project = %s;`,
+        body = %s, patch = %s, channel = %s, caller = %s, sender = %s, model = %s, harness = %s, project = %s;`,
 		eventID, id, EscapeStr(action), EscapeDatetime(ts), optionalString(body), optionalString(patch),
-		optionalString(src.Channel), optionalString(caller), optionalString(src.Model), optionalString(src.Harness), optionalString(src.Project))
+		optionalString(src.Channel), optionalString(caller), optionalString(sender), optionalString(src.Model), optionalString(src.Harness), optionalString(src.Project))
 }
 
 func (s *Store) commitEvent(ctx context.Context, event, projection string) error {
@@ -115,5 +119,6 @@ func (s *Store) commitEvent(ctx context.Context, event, projection string) error
 	if err != nil {
 		return fmt.Errorf("memory event: %w", err)
 	}
+	s.wakeDreams()
 	return nil
 }

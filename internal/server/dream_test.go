@@ -14,6 +14,12 @@ func TestDreamPermissions(t *testing.T) {
 		method, path string
 		scopes       []string
 	}{
+		{"GET", "/api/dreams/status", []string{"write"}},
+		{"GET", "/api/dreams/reviews", []string{"read"}},
+		{"POST", "/api/dreams/retry", []string{"read", "write"}},
+		{"GET", "/api/dreams/reviews", []string{"admin"}},
+		{"POST", "/api/dreams/test/visibility", []string{"read", "write"}},
+		{"POST", "/api/dreams/test/visibility", []string{"admin"}},
 		{"POST", "/api/dreams/prepare", []string{"read"}},
 		{"POST", "/api/dreams/prepare", []string{"write"}},
 		{"POST", "/api/dreams/test/submit", []string{"read"}},

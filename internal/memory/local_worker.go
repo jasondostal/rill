@@ -50,6 +50,7 @@ type localMessage struct {
 }
 
 type localReply struct {
+	Weak         bool   `json:"weak,omitempty"`
 	Seq          uint64 `json:"seq"`
 	View         uint64 `json:"view"`
 	Hits         []int  `json:"hits"`

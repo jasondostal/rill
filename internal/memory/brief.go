@@ -87,9 +87,13 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 	fmt.Fprintf(&sql, "SELECT id, summary AS content, project, created_at FROM memory WHERE %s AND kind = 'rule' AND %s ORDER BY created_at DESC, id ASC;", currentAt(at), ruleFilter)
 	sql.WriteString(briefOwnerSQL(settings.Get().OwnerEntity()))
 	for _, section := range sections {
+		fetch := section.limit + 1
+		if section.title == recentTitle {
+			fetch = 12
+		}
 		fmt.Fprintf(&sql, `SELECT id, body AS memory, summary, kind, project, author, open, due_at, updated_at, outcome
             FROM memory WHERE %s AND kind != 'rule' %s AND %s
-            ORDER BY %s LIMIT %d;`, currentAt(at), filter, section.where, section.order, section.limit+1)
+            ORDER BY %s LIMIT %d;`, currentAt(at), filter, section.where, section.order, fetch)
 	}
 	parts, err := s.db.SQL(ctx, sql.String(), true)
 	if err != nil {
@@ -107,13 +111,24 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		return nil, err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", oneLiner(scope))
+	if q.Project == "" && task == nil {
+		// The user can ask for an introduction before choosing any work.
+		// Tool usage instructions here can make a reader treat a task
+		// as a prerequisite, even with a complete profile in front of it.
+		b.WriteString("# Session brief\nA new session starts with who you are working with and how they prefer to collaborate.\n")
+	} else {
+		fmt.Fprintf(&b, "# %s\n", oneLiner(scope))
+	}
 	if len(owners) == 1 && owners[0] != "" {
 		fmt.Fprintf(&b, "Working with %s.\n", truncateForOrient(owners[0], 100))
 	}
 	b.WriteByte('\n')
+	evidence = sessionProfile(&b, evidence)
 	writeSessionRules(&b, rules, evidence)
+	auto, autoErr := s.insights(ctx, q.Project, task != nil)
+	var chosen []insight
 	var taskText string
+	var anchors []MemoryHit
 	if task != nil {
 		result := <-task
 		if result.err != nil {
@@ -121,40 +136,80 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		}
 		evidence = evidence.forTask(q.Task, result.hits)
 		taskText = result.text
+		anchors = result.hits
+		chosen = relevantInsights(q.Task, auto, result.hits, 3)
+	} else {
+		chosen = startInsights(auto, q.Project, at)
 	}
 	evidence.render(&b)
+	if autoErr != nil {
+		b.WriteString("Automatic review unavailable. Check original sources.\n\n")
+	}
+	// Render into a temporary buffer so a new correction can appear
+	// before an older interpretation while its review is pending.
+	var interpretations strings.Builder
+	covered := writeInsights(&interpretations, chosen)
+	var recent []MemoryRow
+	var through time.Time
+	for _, v := range chosen {
+		if v.EvidenceThrough.After(through) {
+			through = v.EvidenceThrough
+		}
+	}
+	if task == nil && q.Project != "" {
+		if err := json.Unmarshal(parts[len(parts)-1].Result, &recent); err != nil {
+			return nil, err
+		}
+		recent = projectOriginals(recent, covered, len(chosen) > 0)
+		if len(recent) > 0 && !through.IsZero() && recent[0].UpdatedAt.After(through) {
+			b.WriteString("## Newer original evidence\nThis note postdates the conclusions below. Check it first for corrections.\n")
+			writeOriginal(&b, recent[0], at, 1800)
+			b.WriteByte('\n')
+			recent = recent[1:]
+		}
+	}
+	b.WriteString(interpretations.String())
+	if task != nil && len(chosen) > 0 {
+		// A relevant relationship can lead to text the direct ranker
+		// missed. Include its exact words before any secondary leads.
+		writeMissingSupport(&b, chosen[0], anchors)
+		if len(anchors) == 0 {
+			taskText = "No additional strong matches in direct search.\n"
+		}
+	}
+	if q.Project == "" && task == nil {
+		if err := s.writeProjects(ctx, &b, at); err != nil {
+			return nil, err
+		}
+	}
 	b.WriteString(taskText)
 	for i, section := range sections {
 		var rows []MemoryRow
-		if err := json.Unmarshal(parts[i+2].Result, &rows); err != nil {
+		if section.title == recentTitle {
+			rows = recent
+		} else if err := json.Unmarshal(parts[i+2].Result, &rows); err != nil {
 			return nil, err
 		}
 		if len(rows) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "## %s\n", section.title)
+		title := section.title
+		if title == recentTitle && !through.IsZero() {
+			title = "Other original notes"
+		}
+		fmt.Fprintf(&b, "## %s\n", title)
 		for i, row := range rows {
 			if i == section.limit {
 				b.WriteString("_More available via list_memories._\n")
 				break
 			}
-			label := row.Kind
-			if row.Author != "" {
-				label += " · " + row.Author
+			size := 360
+			if i == 0 && section.title == recentTitle {
+				size = 900
 			}
-			if row.DueAt != nil && !row.DueAt.After(at) && row.Open {
-				label += " · due " + row.DueAt.Format(time.DateOnly)
-			}
-			fmt.Fprintf(&b, "- %s [%s] %s", row.UpdatedAt.Format(time.DateOnly), label, truncateForOrient(cmp.Or(row.Memory, row.Summary), 200))
-			if row.Outcome != "" {
-				fmt.Fprintf(&b, " (closed with %s)", truncateForOrient(row.Outcome, 100))
-			}
-			fmt.Fprintf(&b, " (%s)\n", row.ID)
+			writeOriginal(&b, row, at, size)
 		}
 		b.WriteString("\n")
-	}
-	if q.Project == "" && task == nil {
-		b.WriteString("No task selected. Use orient with a project to resume work, or with a task to find evidence.\n")
 	}
 	return &OrientResult{Scope: scope, Rendered: b.String(), RenderedAt: at}, nil
 }
@@ -201,4 +256,74 @@ func writeSessionRules(b *strings.Builder, rules []ruleRow, e publishedEvidence)
 		}
 	}
 	writeRules(b, combined, 512)
+}
+
+// A selected profile is the introduction, not another dated activity.
+// Keep its proof accessible by run ID while omitting repeated metadata.
+// A change, exception or conflict still uses the full comparison format.
+func sessionProfile(b *strings.Builder, e publishedEvidence) publishedEvidence {
+	run := e.runs[""]
+	if run == nil || !strings.HasSuffix(run.PromptVersion, "-selected") {
+		return e
+	}
+	var profile []string
+	var remainder []RecallFinding
+	for _, r := range e.findings {
+		if r.RunID == run.ID && r.Kind == "report" && !r.hasComparison() && (r.Section == "identity" || r.Section == "working_relationship") {
+			profile = append(profile, oneLiner(r.Text))
+		} else {
+			remainder = append(remainder, r)
+		}
+	}
+	if len(profile) > 0 {
+		for _, line := range profile {
+			fmt.Fprintln(b, line)
+		}
+		fmt.Fprintf(b, "Reviewed profile (%s).\n\n", run.ID)
+		e.findings = remainder
+	}
+	return e
+}
+
+// Include one recent decision or preference when a stream of status posts
+// would otherwise crowd it out. With a reviewed handoff, keep only the
+// most recent additional context. Older originals remain in direct search.
+func projectOriginals(rows []MemoryRow, covered map[string]bool, reviewed bool) []MemoryRow {
+	var out []MemoryRow
+	decision := -1
+	for _, row := range rows {
+		if covered[row.ID] {
+			continue
+		}
+		if decision < 0 && (row.Kind == "decision" || row.Kind == "preference" || row.Kind == "constraint") {
+			decision = len(out)
+		}
+		out = append(out, row)
+	}
+	if reviewed {
+		return out[:min(2, len(out))]
+	}
+	if decision >= 3 {
+		out[2], out[decision] = out[decision], out[2]
+	}
+	return out
+}
+
+func writeOriginal(b *strings.Builder, row MemoryRow, at time.Time, size int) {
+	label := row.Kind
+	if row.Author != "" {
+		label += " · " + oneLiner(row.Author)
+	}
+	if row.DueAt != nil && !row.DueAt.After(at) && row.Open {
+		label += " · due " + row.DueAt.Format(time.DateOnly)
+	}
+	body := cmp.Or(row.Memory, row.Summary)
+	if utf8.RuneCountInString(oneLiner(body)) > size {
+		label += " · excerpt"
+	}
+	fmt.Fprintf(b, "- %s [%s] %q", row.UpdatedAt.Format(time.DateOnly), label, truncateForOrient(body, size))
+	if row.Outcome != "" {
+		fmt.Fprintf(b, " (closed with %q)", truncateForOrient(row.Outcome, 240))
+	}
+	fmt.Fprintf(b, " (%s)\n", row.ID)
 }

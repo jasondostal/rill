@@ -41,6 +41,10 @@ func TestStartSessionDoesNotPickATask(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if (strings.TrimSpace(task) == "") != strings.HasPrefix(got.Rendered, "# Session brief") ||
+			strings.Contains(got.Rendered, "Use orient with") {
+			t.Errorf("the introduction must stand alone: %s", got.Rendered)
+		}
 		for _, bad := range []string{"Backlog hobby", "Private pin", "Log ", "Prototype secret", "Expired decision"} {
 			if strings.Contains(got.Rendered, bad) {
 				t.Errorf("unprompted disclosure for %q: %s", task, got.Rendered)

@@ -77,6 +77,16 @@ class WorkerTest(unittest.TestCase):
             self.worker.handle(request)
         self.assertEqual(self.worker.handle(request | dict(view=1, slot=0))["hits"], [1])
 
+    def test_explicit_recall_keeps_leads_with_a_warning(self):
+        self.load("Pine forest", "Pine lake")
+        req = dict(mode="recall", view=1, seq=2, query="Pine Automata", k=5)
+        found = self.worker.handle(req)
+        self.assertTrue(found["hits"])
+        self.assertTrue(found["weak"])
+        self.assertFalse(self.worker.handle(req | dict(query="Pine")).get("weak"))
+        self.assertFalse(self.worker.handle(req | dict(scoped=True)).get("weak"))
+        self.assertFalse(self.worker.handle(req | dict(mode="orient"))["hits"])
+
     def test_gate_and_replacement(self):
         self.load("Pine forest", "Pine lake")
         req = dict(mode="orient", view=1, seq=2, query="Pine Automata", k=5)

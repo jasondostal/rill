@@ -40,6 +40,7 @@ func (s *Store) Forget(ctx context.Context, memoryID string) error {
 		return err
 	}
 
+	s.wakeDreams()
 	// Recompute derived_card on each mentioned entity. The fetchMemoriesForEntity
 	// query filters by is_active = true, so a forgotten memory drops out.
 	for _, e := range detail.MentionedEntities {

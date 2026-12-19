@@ -5,12 +5,17 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/jasondostal/rill/internal/auth"
 	"github.com/jasondostal/rill/internal/memory"
 )
 
-// The server provides evidence and accepts drafts. It has no model key,
-// process invocation or scheduling authority. Publishing is an operator action.
+// An operator can publish a selected briefing independently of automatic
+// reviews. No request can configure a provider or invoke a model.
 func (h *restHandler) registerDreamRoutes() {
+	h.mux.HandleFunc("GET /api/dreams/status", h.dreamStatus)
+	h.mux.HandleFunc("POST /api/dreams/retry", h.retryReviews)
+	h.mux.HandleFunc("GET /api/dreams/reviews", h.listReviews)
+	h.mux.HandleFunc("POST /api/dreams/{id}/visibility", h.reviewVisibility)
 	h.mux.HandleFunc("POST /api/dreams/replay", h.replayDream)
 	h.mux.HandleFunc("POST /api/dreams/prepare", h.prepareDream)
 	h.mux.HandleFunc("POST /api/dreams/{id}/submit", h.submitDream)
@@ -91,4 +96,50 @@ func (h *restHandler) publishDream(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.memStore.PublishDream(r.Context(), r.PathValue("id"))
 	dreamResponse(w, result, err)
+}
+
+func (h *restHandler) dreamStatus(w http.ResponseWriter, r *http.Request) {
+	if !h.requireScope(w, r, "read") {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	dreamResponse(w, struct {
+		memory.DreamStatus
+		Manage bool `json:"manage"`
+	}{h.memStore.DreamStatus(), hasScope(auth.IdentityFromContext(r.Context()).Scopes, "admin")}, nil)
+}
+
+func (h *restHandler) reviewAccess(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	return h.requireScope(w, r, "read") && h.requireScope(w, r, "admin")
+}
+func (h *restHandler) listReviews(w http.ResponseWriter, r *http.Request) {
+	if !h.reviewAccess(w, r) {
+		return
+	}
+	result, err := h.memStore.Reviews(r.Context(), r.URL.Query().Get("project"))
+	dreamResponse(w, map[string]any{"reviews": result}, err)
+}
+func (h *restHandler) reviewVisibility(w http.ResponseWriter, r *http.Request) {
+	var patch struct {
+		Hidden *bool `json:"hidden"`
+	}
+	if !h.reviewAccess(w, r) || !decodeDream(w, r, &patch) {
+		return
+	}
+	if patch.Hidden == nil {
+		writeBadRequest(w, "hidden must be true or false")
+		return
+	}
+	id := r.PathValue("id")
+	err := h.memStore.SetReviewHidden(r.Context(), id, *patch.Hidden)
+	dreamResponse(w, map[string]any{"id": id, "hidden": *patch.Hidden}, err)
+}
+
+func (h *restHandler) retryReviews(w http.ResponseWriter, r *http.Request) {
+	if !h.reviewAccess(w, r) || !decodeDream(w, r, &struct{}{}) {
+		return
+	}
+	err := h.memStore.RetryReviews(r.Context())
+	dreamResponse(w, map[string]bool{"released": err == nil}, err)
 }

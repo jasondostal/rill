@@ -88,6 +88,8 @@ func main() {
 	rilllog.Logger().Info("memory store connected")
 	stopLocal := memStore.StartLocalRecall(rootCtx)
 	defer stopLocal()
+	stopDreams := memStore.StartDreams(rootCtx)
+	defer stopDreams()
 
 	// Document store — standalone markdown docs. Shares the WebSocket DB handle
 	// (not memory's HTTP /sql client) so large bodies ride as bound params past

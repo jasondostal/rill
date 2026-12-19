@@ -169,21 +169,29 @@ def dated_order(index, query, direct, scores):
 
 
 def recall(index, query, links=(), *, strategy="nearby", k=3, budget=2600):
+    hits, _, _ = scored_recall(index, query, links, strategy=strategy, k=k, budget=budget)
+    return hits
+
+
+def scored_recall(index, query, links=(), *, strategy, k, budget):
+    """Expose the same model pass to the reader's relevance check."""
     query = query.strip()
+    f, best = None, None
     if not 1 <= len(query) <= 2000:
         raise ValueError("expected a question or task of 1 to 2000 characters")
     if not index.ids:
-        return []
+        return [], None, None
     why = {}
     if strategy in {"text", "detail"} or index.model is None:
         ids = list(lexical(index.db, query))
     else:
         f = index.features(query)
         if not plausible(index, query, f):
-            return []
+            return [], f, None
         if strategy in {"dated", "changes"}:
             ids = rerank_pool(index, query, f["raw"], k)
             scores = index.cross(query, ids)
+            best = max(scores.values(), default=None)
             direct = [index.ids[j] for j in order(f["raw"], 32)]
             ids, why = dated_order(index, query, direct, scores)
             ids, why = named_release(index, query, direct, ids, why, lookup=True)
@@ -231,6 +239,7 @@ def recall(index, query, links=(), *, strategy="nearby", k=3, budget=2600):
     why = {
         i: route for i, route in why.items() if route[1] is None or route[1] in ids[:k]
     }
-    return pack(
+    hits = pack(
         index, ids, why, k, budget, focus=query if strategy == "detail" else None
     )
+    return hits, f, best
