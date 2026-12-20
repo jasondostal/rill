@@ -97,7 +97,7 @@ func (s *Store) StartDreams(parent context.Context) func() {
 		return fail()
 	}
 	p, err := dream.ReadPolicy(f)
-	f.Close()
+	_ = f.Close() // The policy is read-only. Keep the decoder's result.
 	if err != nil {
 		return fail()
 	}

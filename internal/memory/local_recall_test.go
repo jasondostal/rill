@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -224,6 +225,26 @@ func TestLocalEnvironment(t *testing.T) {
 	t.Setenv("RILL_LOCAL_PYTHON", "python")
 	if localCommand(os.Getenv("RILL_LOCAL_RECALL_DIR"))() != nil {
 		t.Fatal("relative command")
+	}
+}
+
+func TestLocalCommandPaths(t *testing.T) {
+	dir := t.TempDir()
+	python := filepath.Join(dir, "local runtime", "python")
+	models := filepath.Join(dir, "models with spaces")
+	t.Setenv("RILL_LOCAL_PYTHON", python)
+	t.Setenv("RILL_LOCAL_MODELS", models)
+	want := []string{python, "-B", "-m", "evidence.worker", "--models", models}
+	cmd := localCommand(dir)()
+	if cmd == nil || cmd.Path != python || cmd.Dir != dir || !slices.Equal(cmd.Args, want) {
+		t.Fatal("expected the configured interpreter and fixed worker arguments")
+	}
+	if localCommand(".")() != nil {
+		t.Fatal("relative working directory")
+	}
+	t.Setenv("RILL_LOCAL_MODELS", "models")
+	if localCommand(dir)() != nil {
+		t.Fatal("relative model directory")
 	}
 }
 

@@ -20,7 +20,7 @@ func localCommand(dir string) func() *exec.Cmd {
 		if !filepath.IsAbs(dir) || !filepath.IsAbs(python) || !filepath.IsAbs(models) {
 			return nil
 		}
-		// #nosec G204 -- absolute operator-supplied executable, fixed module and arguments.
+		// #nosec G204,G702 -- Only the operator sets these absolute paths. Requests go to stdin, never argv.
 		cmd := exec.Command(python, "-B", "-m", "evidence.worker", "--models", models)
 		cmd.Dir = dir
 		cmd.Env = []string{
@@ -105,12 +105,12 @@ func (p *rankProcess) start() error {
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		stdin.Close()
+		_ = stdin.Close() // No worker started and no data was sent.
 		return errWorker
 	}
 	if err := cmd.Start(); err != nil {
-		stdin.Close()
-		stdout.Close()
+		_ = stdin.Close()
+		_ = stdout.Close()
 		return errWorker
 	}
 	p.cmd, p.input, p.output = cmd, stdin, bufio.NewReaderSize(stdout, 4096)
@@ -121,7 +121,7 @@ func (p *rankProcess) close() {
 	if p.cmd == nil {
 		return
 	}
-	p.input.Close()
+	_ = p.input.Close() // Always kill and reap the worker, even if the pipe is broken.
 	_ = p.cmd.Process.Kill()
 	_ = p.cmd.Wait()
 	p.cmd = nil
