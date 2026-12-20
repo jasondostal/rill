@@ -44,7 +44,7 @@
     <div class="meta">
       {#if edge.finding}<b class="dream"><MoonStar size={14} /> Dream finding</b>{:else}<b>Saved link</b>{/if}
       <span>{edge.project || 'Global'}</span>
-      {#if !edge.active}<b class="warn">Historical</b>{/if}
+      {#if !edge.active}<b class="warn">{edge.valid_from && Date.parse(edge.valid_from) > Date.now() ? 'Upcoming' : 'Historical'}</b>{/if}
     </div>
     <div class="triple">
       {@render nodeButton(view.nodes.get(edge.subject))}

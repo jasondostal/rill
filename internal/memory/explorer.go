@@ -49,21 +49,38 @@ type GraphEdge struct {
 	Active     bool       `json:"active"`
 }
 
-// One round trip independent of the number of entities. The four projections
-// share record IDs. Joining here avoids dereferencing a record per mention.
+// Graph returns the stored nodes and links together with their provenance.
 func (s *Store) Graph(ctx context.Context) (*GraphSnapshot, error) {
+	return s.graphSnapshot(ctx, true)
+}
+
+func edgeActive(at, from time.Time, until *time.Time) bool {
+	return !at.Before(from) && (until == nil || at.Before(*until))
+}
+
+// One round trip independent of the number of entities. The dashboard
+// needs only IDs, types and validity dates. Both reads share the same
+// source and endpoint checks without dereferencing every link in the DB.
+func (s *Store) graphSnapshot(ctx context.Context, details bool) (*GraphSnapshot, error) {
 	tables := make([]string, len(ValidEntityTypes))
 	for i, t := range ValidEntityTypes {
 		tables[i] = string(t)
 	}
+	nodesSQL := "id, meta::tb(id) AS type"
+	edgesSQL := "id, in AS subject, out AS object, source, valid_from, valid_until"
+	sourcesSQL := "id"
+	mentionsSQL := ""
+	if details {
+		nodesSQL += ", name, aliases, promoted"
+		edgesSQL += ", predicate, weight, valence, role_title"
+		sourcesSQL += ", project, kind, created_at"
+		mentionsSQL = "SELECT in, out FROM mentions;"
+	}
 	query := fmt.Sprintf(`
-		SELECT id, name, meta::tb(id) AS type, aliases, promoted
-			FROM %s WHERE merged_into IS NONE ORDER BY id;
-		SELECT id, in AS subject, predicate, out AS object, source, weight,
-			valence, role_title, valid_from, valid_until FROM %s ORDER BY id;
-		SELECT in, out FROM mentions;
-		SELECT id, project, kind, created_at FROM memory WHERE is_active = true;`,
-		strings.Join(tables, ","), strings.Join(AllEdgeTables, ","))
+		SELECT %s FROM %s WHERE merged_into IS NONE ORDER BY id;
+		SELECT %s FROM %s ORDER BY id;
+		SELECT %s FROM memory WHERE is_active = true;
+		%s`, nodesSQL, strings.Join(tables, ","), edgesSQL, strings.Join(AllEdgeTables, ","), sourcesSQL, mentionsSQL)
 	rows, err := s.db.SQL(ctx, query, true)
 	if err != nil {
 		return nil, fmt.Errorf("read graph: %w", err)
@@ -72,7 +89,10 @@ func (s *Store) Graph(ctx context.Context) (*GraphSnapshot, error) {
 	var edges []GraphEdge
 	var mentions []struct{ In, Out string }
 	var originals []GraphSource
-	dst := []any{&g.Nodes, &edges, &mentions, &originals}
+	dst := []any{&g.Nodes, &edges, &originals}
+	if details {
+		dst = append(dst, &mentions)
+	}
 	if len(rows) != len(dst) {
 		return nil, fmt.Errorf("graph: expected %d projections, got %d", len(dst), len(rows))
 	}
@@ -115,7 +135,7 @@ func (s *Store) Graph(ctx context.Context) (*GraphSnapshot, error) {
 		if e.Predicate == "" {
 			e.Predicate, _, _ = strings.Cut(e.ID, ":")
 		}
-		e.Active = !g.At.Before(e.ValidFrom) && (e.ValidUntil == nil || g.At.Before(*e.ValidUntil))
+		e.Active = edgeActive(g.At, e.ValidFrom, e.ValidUntil)
 		g.Edges = append(g.Edges, e)
 	}
 	return g, nil

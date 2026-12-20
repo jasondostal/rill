@@ -60,6 +60,25 @@ test('navigate the graph, aliases, origin filters, complete lists, history and a
   await checkWidth(page);
 });
 
+test('an entity can open the exact saved link and its original, including closed links', async ({page}) => {
+  const data = example();
+  const center = data.graph.nodes[0];
+  center.mentions = [];
+  center.edges = data.graph.edges.filter(e=>e.subject===center.id).map(e=>{
+    const other = data.graph.nodes.find(n=>n.id===e.object);
+    return {...e, direction:'out', other_id:other.id, other_type:other.type, other_name:other.name};
+  });
+  await serveExample(page, data);
+  await page.route('**/api/docs?*', route=>route.fulfill({json:{documents:[]}}));
+  await page.goto('/entities/project/n0');
+  await link(page,'Inspect uses link with Sky camera in Graph').click();
+  await expect(page.locator('aside .original')).toContainText('Nightwatch uses Sky camera.');
+  await page.goBack();
+  await link(page,'Inspect runs_at link with West Dome in Graph').click();
+  await expect(page.locator('aside .original')).toContainText('Nightwatch runs at West Dome.');
+  await expect(page.locator('aside .detail')).toContainText('Historical');
+});
+
 test('trace a dream to both quotations, mapped relationship, original and back', async ({ page }) => {
   await serveExample(page);
   await page.goto('/dreams');

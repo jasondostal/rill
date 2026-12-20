@@ -164,17 +164,21 @@ func (s *Store) GetEntity(ctx context.Context, ref string, typ EntityType) (*Ent
 		return nil, fmt.Errorf("mentions: %w", err)
 	}
 
-	edges, err := s.fetchEdgesForEntity(ctx, recID)
+	edges, current, err := s.fetchEdgesForEntity(ctx, recID)
 	if err != nil {
 		return nil, fmt.Errorf("edges: %w", err)
 	}
 
+	row.DerivedCard, err = s.currentCard(ctx, recID, current)
+	if err != nil {
+		return nil, fmt.Errorf("card: %w", err)
+	}
 	return &EntityDetail{EntityRow: *row, Mentions: mentions, Edges: edges}, nil
 }
 
 func (s *Store) fetchEntityRow(ctx context.Context, recID string) (*EntityRow, error) {
 	stmt := fmt.Sprintf(`SELECT
-		id, name, aliases, summary, hand_notes, derived_card,
+		id, name, aliases, summary, hand_notes,
 		mention_count, promoted,
 		first_seen, last_seen,
 		last_edited_by, last_edited_at,
@@ -221,78 +225,52 @@ func (s *Store) fetchMentionsForEntity(ctx context.Context, recID string) ([]Ent
 	return rows, nil
 }
 
-// fetchEdgesForEntity collects all edges touching recID across the 6 dedicated
-// relation tables + the generic assertion table. Direction is "out" when
-// recID is the subject, "in" when it's the object.
-func (s *Store) fetchEdgesForEntity(ctx context.Context, recID string) ([]EntityEdge, error) {
-	tables := []string{"works_on", "uses", "prefers", "works_at", "depends_on", "part_of", "assertion"}
-	var out []EntityEdge
-	for _, tbl := range tables {
-		// Outgoing
-		outRows, err := s.fetchEdgeDirection(ctx, tbl, recID, "out")
-		if err != nil {
-			return nil, fmt.Errorf("%s out: %w", tbl, err)
-		}
-		out = append(out, outRows...)
-		// Incoming
-		inRows, err := s.fetchEdgeDirection(ctx, tbl, recID, "in")
-		if err != nil {
-			return nil, fmt.Errorf("%s in: %w", tbl, err)
-		}
-		out = append(out, inRows...)
-	}
-	return out, nil
-}
-
-func (s *Store) fetchEdgeDirection(ctx context.Context, table, recID, dir string) ([]EntityEdge, error) {
-	// dir="out": recID is `in` (subject), other end is `out` (object).
-	// dir="in":  recID is `out` (object),  other end is `in`  (subject).
-	var filterCol, otherCol string
-	if dir == "out" {
-		filterCol = "in"
-		otherCol = "out"
-	} else {
-		filterCol = "out"
-		otherCol = "in"
-	}
-	// For the assertion table, predicate lives in a column. The 6 dedicated
-	// tables have no predicate column; we synthesize from the table name.
-	predExpr := fmt.Sprintf("%q", table)
-	if table == "assertion" {
-		predExpr = "predicate"
-	}
-	stmt := fmt.Sprintf(`SELECT
-		id,
-		%[3]s AS predicate,
-		%[4]q AS direction,
-		%[1]s.id AS other_id,
-		%[1]s.name AS other_name,
-		meta::tb(%[1]s) AS other_type,
-		valence,
-		role_title,
-		weight,
-		valid_from,
-		valid_until
-		FROM %[5]s WHERE %[2]s = %[6]s ORDER BY valid_from DESC LIMIT 50;`,
-		otherCol, filterCol, predExpr, dir, table, recID)
-	res, err := s.db.SQL(ctx, stmt, true)
+// Read both directions in a single trip. The relationship list keeps
+// history. A card includes only current links and omits dormant projects.
+// Read all visible matches so a busy entity agrees with the graph.
+func (s *Store) fetchEdgesForEntity(ctx context.Context, recID string) (links, card []EntityEdge, err error) {
+	const query = `SELECT
+		id, predicate, %[1]q AS direction,
+		%[1]s.id AS other_id, %[1]s.name AS other_name,
+		meta::tb(%[1]s) AS other_type, %[1]s.last_edited_at AS other_last_edited,
+		valence, role_title, weight, valid_from, valid_until
+		FROM %[2]s WHERE %[3]s
+			AND (source IS NONE OR source.is_active = true)
+			AND %[1]s.id IS NOT NONE AND in.merged_into IS NONE AND out.merged_into IS NONE
+		ORDER BY valid_from DESC, id ASC;`
+	tables := strings.Join(AllEdgeTables, ",")
+	sql := fmt.Sprintf(query, "out", tables, "in = "+recID) +
+		fmt.Sprintf(query, "in", tables, "out = "+recID+" AND in != "+recID)
+	results, err := s.db.SQL(ctx, sql, true)
 	if err != nil {
-		// Some tables don't have role_title/valence/weight fields — that's a schema
-		// reality, not an error. But the SELECT NONE-on-missing returns "" so we
-		// shouldn't actually error here. If we do, bubble it up.
-		return nil, err
+		return nil, nil, err
 	}
-	if len(res) == 0 || len(res[0].Result) == 0 {
-		return nil, nil
+	if len(results) != 2 {
+		return nil, nil, fmt.Errorf("expected two edge directions, got %d", len(results))
 	}
-	var rows []EntityEdge
-	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
-		return nil, err
+	at, cutoff := now(), orientRecencyCutoff()
+	for _, result := range results {
+		var rows []struct {
+			EntityEdge
+			OtherLastEdited time.Time `json:"other_last_edited"`
+		}
+		if err := json.Unmarshal(result.Result, &rows); err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			e := row.EntityEdge
+			if e.Predicate == "" {
+				e.Predicate, _, _ = strings.Cut(e.ID, ":")
+			}
+			e.Active = edgeActive(at, e.ValidFrom, e.ValidUntil)
+			links = append(links, e)
+			dormant := isRecencyGatedPredicate(e.Predicate) && !row.OtherLastEdited.IsZero() && row.OtherLastEdited.Before(cutoff)
+			if e.Active && !dormant {
+				card = append(card, e)
+			}
+		}
 	}
-	for i := range rows {
-		rows[i].Active = rows[i].ValidUntil == nil
-	}
-	return rows, nil
+	return links, card, nil
 }
 
 // ============================================================

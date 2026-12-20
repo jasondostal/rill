@@ -19,6 +19,8 @@ Open any memory to start in the other direction. **Graph** shows direct mentions
 
 Solid lines are stored relationships. Dashed lines are projections of published findings. An amber dashed line flags a disagreement. **Saved** and **Dreams** isolate the two layers. **Filters** can limit the map to a particular relationship or links touching one type of node. **Include history** adds closed relationships and earlier accounts.
 
+The dashboard counts current **Saved links** across all projects. An entity page also lists older links. Select a verb in its edge list to open the exact relationship in Graph, including its source when available. The entity card is built when you open the page. It can omit dormant projects and older notes to keep the summary short.
+
 Names and aliases are matched after normalizing case, spacing and Unicode. Only a single exact match attaches a phrase to a stored entity. In **Dreams**, choose **Both**, **One** or **Neither** to see which ends of a relationship match stored entities. Select the same filter again to clear it. Use **Neither** to inspect disconnected phrases. Dates and preferences can be useful even without a named entity.
 
 Unmatched phrases use separate nodes within their own project. The graph never changes stored identities or writes back an inferred relationship. Unsourced links are global. Forgotten sources and withdrawn interpretations are excluded.

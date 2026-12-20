@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -67,6 +68,62 @@ func TestGraphSnapshot(t *testing.T) {
 		slices.ContainsFunc(g.Nodes, func(n GraphNode) bool { return len(n.Mentions) > 0 }) {
 		t.Fatalf("forgotten source or lost direct edge: %+v", g)
 	}
+}
+
+func TestGraphVisibilityAcrossSurfaces(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	link := EdgeDecl{Subject: "Observatory", SubjectType: EntityProject, Predicate: "uses", Object: "Lens", ObjectType: EntityTool}
+	res, err := s.Remember(ctx, RememberPayload{
+		Summary: "The observatory uses a lens.", Author: "fixture", Kind: KindFact,
+		Entities: []EntityDecl{{Name: "Observatory", Type: EntityProject}, {Name: "Lens", Type: EntityTool}, {Name: "Mirror", Type: EntityTool}},
+		Edges:    []EdgeDecl{link},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.Predicate = "calibrates"
+	for _, name := range []string{"Lens", "Mirror"} {
+		link.Object = name
+		if _, err = s.AddEdge(ctx, link, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Legacy imports can leave open edges attached to retired entities.
+	// A future end date also leaves an edge current until that date.
+	if _, err = s.db.SQL(ctx, `UPDATE tool SET merged_into = `+entityRecID(EntityTool, "Lens")+` WHERE name = 'Mirror';
+		UPDATE assertion SET valid_until = time::now() + 1d;`, true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		graph, err := s.Graph(ctx)
+		if err != nil || len(graph.Edges) != want || slices.ContainsFunc(graph.Edges, func(e GraphEdge) bool { return !e.Active }) {
+			t.Fatalf("graph: want %d current edges, got %+v, %v", want, graph, err)
+		}
+		stats, err := s.Stats(ctx, StatsQuery{Days: 1})
+		if err != nil || stats.KPIs.Relations != want || stats.KPIs.Entities != len(graph.Nodes) {
+			t.Errorf("dashboard: want %d current links on %d nodes, got %+v, %v", want, len(graph.Nodes), stats, err)
+		}
+		detail, err := s.GetEntity(ctx, "Observatory", EntityProject)
+		if err != nil || detail == nil || len(detail.Edges) != want || slices.ContainsFunc(detail.Edges, func(e EntityEdge) bool { return !e.Active }) {
+			t.Fatalf("entity: want %d current edges, got %+v, %v", want, detail, err)
+		}
+		if strings.Contains(detail.DerivedCard, "Mirror") || strings.Count(detail.DerivedCard, "**Lens**") != want {
+			t.Errorf("stale relationship in the entity card: %s", detail.DerivedCard)
+		}
+		lens, err := s.GetEntity(ctx, "Lens", EntityTool)
+		if err != nil || lens == nil || len(lens.Edges) != want || slices.ContainsFunc(lens.Edges, func(e EntityEdge) bool {
+			return e.Direction != "in" || e.OtherID != detail.ID || e.OtherType != "project"
+		}) {
+			t.Errorf("incoming links: %+v, %v", lens, err)
+		}
+	}
+	check(2)
+	if err = s.Forget(ctx, res.MemoryID); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
 }
 
 func TestBriefingActivity(t *testing.T) {

@@ -4,7 +4,7 @@
   import { beforeNavigate, goto } from '$app/navigation';
   import { api } from '#lib/api.js';
   import { graphHref } from '#lib/explore/shared.js';
-  import { memoryHref } from '#lib/memory.js';
+  import { entityHref, memoryHref } from '#lib/memory.js';
   import Waypoints from '@lucide/svelte/icons/waypoints';
   import { toast } from 'svelte-sonner';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
@@ -567,10 +567,15 @@
           {#each detail.edges as e}
             <li class:inactive={!e.active}>
               <span class="direction">{#if e.direction === 'out'}<ArrowRight size={13} />{:else}<ArrowLeft size={13} />{/if}</span>
-              <span class="predicate">{e.predicate}</span>
+              <a
+                class="predicate"
+                href={'/graph?' + new URLSearchParams({node:detail.id, edge:e.id, ...(!e.active ? {history:'1'} : {})})}
+                title="Inspect this link and its source in Graph"
+                aria-label={'Inspect ' + e.predicate + ' link with ' + e.other_name + ' in Graph'}
+              >{e.predicate} <Waypoints size={13}/></a>
               <a
                 class="other"
-                href={`/entities/${encodeURIComponent(e.other_type)}/${encodeURIComponent(e.other_id.includes(':') ? e.other_id.split(':').slice(1).join(':') : e.other_id)}`}
+                href={entityHref({type:e.other_type, id:e.other_id})}
                 title={`Open ${e.other_type}:${e.other_name}`}
               >
                 {e.other_name}
@@ -578,7 +583,9 @@
               </a>
               {#if e.valence}<span class="valence v-{e.valence}">{e.valence}</span>{/if}
               {#if e.role_title}<span class="role">{e.role_title}</span>{/if}
-              {#if !e.active}<span class="closed">closed {fmtDate(e.valid_until)}</span>{/if}
+              {#if !e.active}
+                <span class="closed">{e.valid_until && Date.parse(e.valid_until) <= Date.now() ? 'closed ' + fmtDate(e.valid_until) : 'starts ' + fmtDate(e.valid_from)}</span>
+              {/if}
               {#if e.active}
                 <button
                   class="close-edge"
@@ -874,7 +881,8 @@
 
   .edges li { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
   .edges .direction { color: var(--text-faint); font-family: var(--font-mono); }
-  .edges .predicate { font-family: var(--font-mono); color: var(--accent); }
+  .edges .predicate { font-family: var(--font-mono); color: var(--accent); overflow-wrap:anywhere; }
+  .edges .predicate :global(svg) { display:inline; vertical-align:middle; }
   .edges a.other {
     color: inherit;
     text-decoration: none;

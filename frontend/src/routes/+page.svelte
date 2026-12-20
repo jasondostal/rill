@@ -66,7 +66,7 @@
     { key: 'memories', label: 'Memories', spark: true },
     { key: 'entities', label: 'Entities' },
     { key: 'documents', label: 'Documents' },
-    { key: 'relations', label: 'Relations' },
+    { key: 'relations', label: 'Saved links' },
     { key: 'projects', label: 'Projects' },
     { key: 'sessions', label: 'Sessions' },
   ];

@@ -17,11 +17,12 @@ import (
 // rendering predictable.
 //
 // Sections (any empty section is omitted):
-//   ## Identity        ← kind=identity memories mentioning this entity
-//   ## Active edges    ← edges with valid_until IS NONE touching this entity
-//   ## Facts           ← kind=fact memories mentioning this entity
-//   ## Decisions       ← kind=decision memories mentioning this entity
-//   ## Preferences     ← active `prefers` edges (grouped by valence)
+//
+//	## Identity        ← kind=identity memories mentioning this entity
+//	## Active edges    ← visible current edges touching this entity
+//	## Facts           ← kind=fact memories mentioning this entity
+//	## Decisions       ← kind=decision memories mentioning this entity
+//	## Preferences     ← active `prefers` edges (grouped by valence)
 //
 // Memories are sorted newest-first; edges are sorted predicate then object.
 func (s *Store) recomputeDerivedCard(ctx context.Context, recID string) error {
@@ -29,25 +30,14 @@ func (s *Store) recomputeDerivedCard(ctx context.Context, recID string) error {
 		return errs("recomputeDerivedCard: invalid record id %q", recID)
 	}
 
-	identityMems, err := s.fetchMemoriesForEntity(ctx, recID, KindIdentity, 5)
-	if err != nil {
-		return fmt.Errorf("fetch identity memories: %w", err)
-	}
-	factMems, err := s.fetchMemoriesForEntity(ctx, recID, KindFact, 10)
-	if err != nil {
-		return fmt.Errorf("fetch fact memories: %w", err)
-	}
-	decisionMems, err := s.fetchMemoriesForEntity(ctx, recID, KindDecision, 10)
-	if err != nil {
-		return fmt.Errorf("fetch decision memories: %w", err)
-	}
-
-	edges, err := s.fetchActiveEdgesTouching(ctx, recID)
+	_, current, err := s.fetchEdgesForEntity(ctx, recID)
 	if err != nil {
 		return fmt.Errorf("fetch edges: %w", err)
 	}
-
-	rendered := renderDerivedCard(identityMems, factMems, decisionMems, edges)
+	rendered, err := s.currentCard(ctx, recID, current)
+	if err != nil {
+		return err
+	}
 
 	// Write back. derived_card may be NONE (no sections produced) — that's fine.
 	derivedExpr := "NONE"
@@ -94,8 +84,35 @@ func (s *Store) activeMentionCount(ctx context.Context, recID string) (int, erro
 	return rows[0].N, nil
 }
 
+// Render on demand for entity detail as well as on writes. A cached
+// card may predate a source withdrawal, a merge or the end of a link.
+func (s *Store) currentCard(ctx context.Context, recID string, edges []EntityEdge) (string, error) {
+	identityMems, err := s.fetchMemoriesForEntity(ctx, recID, KindIdentity, 5)
+	if err != nil {
+		return "", fmt.Errorf("fetch identity memories: %w", err)
+	}
+	factMems, err := s.fetchMemoriesForEntity(ctx, recID, KindFact, 10)
+	if err != nil {
+		return "", fmt.Errorf("fetch fact memories: %w", err)
+	}
+	decisionMems, err := s.fetchMemoriesForEntity(ctx, recID, KindDecision, 10)
+	if err != nil {
+		return "", fmt.Errorf("fetch decision memories: %w", err)
+	}
+
+	// Only the card groups links by relation and name. The relationship
+	// list retains its own order and includes past links.
+	sort.SliceStable(edges, func(i, j int) bool {
+		if edges[i].Predicate != edges[j].Predicate {
+			return edges[i].Predicate < edges[j].Predicate
+		}
+		return strings.ToLower(edges[i].OtherName) < strings.ToLower(edges[j].OtherName)
+	})
+	return renderDerivedCard(identityMems, factMems, decisionMems, edges), nil
+}
+
 // renderDerivedCard is the pure template renderer — split out for testability.
-func renderDerivedCard(identity, facts, decisions []entityMemory, edges []derivedEdge) string {
+func renderDerivedCard(identity, facts, decisions []entityMemory, edges []EntityEdge) string {
 	var b strings.Builder
 
 	if len(identity) > 0 {
@@ -108,7 +125,7 @@ func renderDerivedCard(identity, facts, decisions []entityMemory, edges []derive
 
 	if len(edges) > 0 {
 		// Group active prefers edges into their own section; everything else in Active edges.
-		var prefers, others []derivedEdge
+		var prefers, others []EntityEdge
 		for _, e := range edges {
 			if e.Predicate == "prefers" {
 				prefers = append(prefers, e)
@@ -203,107 +220,6 @@ func (s *Store) fetchMemoriesForEntity(ctx context.Context, recID string, kind K
 		return nil, nil
 	}
 	var rows []entityMemory
-	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-// derivedEdge is the per-edge projection used by renderDerivedCard.
-type derivedEdge struct {
-	Predicate string `json:"predicate"`
-	Direction string `json:"direction"` // "out" if recID is subject, "in" if object
-	OtherID   string `json:"other_id"`
-	OtherName string `json:"other_name"`
-	OtherType string `json:"other_type"`
-	Valence   string `json:"valence,omitempty"`
-	RoleTitle string `json:"role_title,omitempty"`
-	// OtherLastEdited is the far entity's last activity timestamp — used to
-	// recency-gate works_on/operates edges so dormant projects drop off the card.
-	OtherLastEdited time.Time `json:"other_last_edited"`
-}
-
-// fetchActiveEdgesTouching collects all active edges (valid_until IS NONE)
-// across the 6 dedicated relation tables AND the generic assertion table,
-// in either direction. Results are sorted by predicate then other_name so
-// the derived card stays diffable.
-func (s *Store) fetchActiveEdgesTouching(ctx context.Context, recID string) ([]derivedEdge, error) {
-	tables := []string{"works_on", "uses", "prefers", "works_at", "depends_on", "part_of", "assertion"}
-	var out []derivedEdge
-	for _, tbl := range tables {
-		outRows, err := s.fetchActiveEdgeDirection(ctx, tbl, recID, "out")
-		if err != nil {
-			return nil, fmt.Errorf("%s out: %w", tbl, err)
-		}
-		out = append(out, outRows...)
-		inRows, err := s.fetchActiveEdgeDirection(ctx, tbl, recID, "in")
-		if err != nil {
-			return nil, fmt.Errorf("%s in: %w", tbl, err)
-		}
-		out = append(out, inRows...)
-	}
-	// Recency gate: drop dormant works_on/operates edges from the card so it
-	// reflects what's currently active. The edge stays valid in the graph
-	// (valid_until untouched) — this only affects the rendered card. Recency
-	// uses the far entity's last_edited_at (the project's last activity).
-	cutoff := orientRecencyCutoff()
-	kept := out[:0]
-	for _, e := range out {
-		if isRecencyGatedPredicate(e.Predicate) && !e.OtherLastEdited.IsZero() && e.OtherLastEdited.Before(cutoff) {
-			continue
-		}
-		kept = append(kept, e)
-	}
-	out = kept
-
-	// Sort: predicate asc, then other_name asc — deterministic.
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Predicate != out[j].Predicate {
-			return out[i].Predicate < out[j].Predicate
-		}
-		return strings.ToLower(out[i].OtherName) < strings.ToLower(out[j].OtherName)
-	})
-	return out, nil
-}
-
-func (s *Store) fetchActiveEdgeDirection(ctx context.Context, table, recID, dir string) ([]derivedEdge, error) {
-	var filterCol, otherCol string
-	if dir == "out" {
-		filterCol = "in"
-		otherCol = "out"
-	} else {
-		filterCol = "out"
-		otherCol = "in"
-	}
-	// For the assertion table, predicate lives in a field. For the 6 dedicated
-	// tables, the predicate IS the table name.
-	predExpr := EscapeStr(table)
-	if table == "assertion" {
-		predExpr = "predicate"
-	}
-	stmt := fmt.Sprintf(`SELECT
-		%[5]s AS predicate,
-		%[3]q AS direction,
-		%[1]s.id AS other_id,
-		%[1]s.name AS other_name,
-		meta::tb(%[1]s) AS other_type,
-		%[1]s.last_edited_at AS other_last_edited,
-		valence,
-		role_title
-		FROM %[4]s
-		WHERE %[2]s = %[6]s
-		  AND valid_until IS NONE;`,
-		otherCol, filterCol, dir, table, predExpr, recID)
-	res, err := s.db.SQL(ctx, stmt, true)
-	if err != nil {
-		// Schema permits per-table missing fields (e.g. assertion has no role_title)
-		// — SurrealDB returns NONE for them which decodes to "". Real errors bubble.
-		return nil, err
-	}
-	if len(res) == 0 || len(res[0].Result) == 0 {
-		return nil, nil
-	}
-	var rows []derivedEdge
 	if err := json.Unmarshal(res[0].Result, &rows); err != nil {
 		return nil, err
 	}

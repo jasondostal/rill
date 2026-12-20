@@ -54,13 +54,6 @@ type StatsResult struct {
 // globalProject is the label used for memories with no project scope.
 const globalProject = "__global__"
 
-// relationTables are the semantic graph-edge tables counted for the
-// "Relations" KPI. `mentions` (memory→entity provenance) and `doc_about`
-// are deliberately excluded — they're plumbing, not knowledge relations.
-var relationTables = []string{
-	"works_on", "uses", "prefers", "works_at", "depends_on", "part_of", "assertion",
-}
-
 type activityRow struct {
 	CreatedAt time.Time `json:"created_at"`
 	Kind      string    `json:"kind"`
@@ -107,28 +100,24 @@ func (s *Store) Stats(ctx context.Context, q StatsQuery) (*StatsResult, error) {
 		return out.ProjectBreakdown[i].Count > out.ProjectBreakdown[j].Count
 	})
 
-	// ---- breakdown by entity type (+ entities KPI) ----
-	entTables := make([]string, len(ValidEntityTypes))
-	for i, t := range ValidEntityTypes {
-		entTables[i] = string(t)
-	}
-	entCounts, err := s.countTables(ctx, entTables, "merged_into IS NONE")
+	// Match the current Saved layer across all projects. Old open edges
+	// may still point at merged entities or forgotten memories.
+	graph, err := s.graphSnapshot(ctx, false)
 	if err != nil {
-		return nil, fmt.Errorf("entity breakdown: %w", err)
+		return nil, fmt.Errorf("graph totals: %w", err)
 	}
+	entCounts := make(map[string]int)
+	for _, n := range graph.Nodes {
+		entCounts[n.Type]++
+	}
+	out.KPIs.Entities = len(graph.Nodes)
 	for _, t := range ValidEntityTypes {
-		c := entCounts[string(t)]
-		out.EntityBreakdown = append(out.EntityBreakdown, CountItem{ID: string(t), Count: c})
-		out.KPIs.Entities += c
+		out.EntityBreakdown = append(out.EntityBreakdown, CountItem{ID: string(t), Count: entCounts[string(t)]})
 	}
-
-	// ---- relations KPI (active semantic edges) ----
-	relCounts, err := s.countTables(ctx, relationTables, "valid_until IS NONE")
-	if err != nil {
-		return nil, fmt.Errorf("relations: %w", err)
-	}
-	for _, c := range relCounts {
-		out.KPIs.Relations += c
+	for _, edge := range graph.Edges {
+		if edge.Active {
+			out.KPIs.Relations++
+		}
 	}
 
 	// ---- documents + sessions KPIs ----
