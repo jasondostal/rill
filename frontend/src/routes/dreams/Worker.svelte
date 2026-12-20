@@ -2,7 +2,7 @@
   import Activity from '@lucide/svelte/icons/activity';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import { date, label, count } from '#lib/explore/shared.js';
-  import { usd } from '#lib/explore/dreams.js';
+  import { coverageLabel, usd, localReason } from '#lib/explore/dreams.js';
 
   let { status: s, failed, retry } = $props();
   let expanded = $state(false);
@@ -17,10 +17,12 @@
   };
   let data = $derived(s && s.state !== 'manual' && s.daily_cents > 0);
   let live = $derived(['ready','processing','summarizing'].includes(s?.state));
+  let held = $derived(Object.entries(s?.local_reasons || {}).sort((a,b)=>b[1]-a[1]));
+  let eligible = $derived(data ? s.reviewed + s.pending : 0);
   let counts = $derived(!data ? [] : [
-    { name: 'reviewed', value: s.reviewed, color:'var(--success)' },
-    { name: 'pending', value: s.pending, color:'var(--warning)' },
-    { name: 'local only', value: s.local_only, color:'var(--text-faint)' }
+    { label: coverageLabel(s), value: s.reviewed, color:'var(--success)' },
+    { label: s.pending.toLocaleString() + ' queued', value: s.pending, color:'var(--warning)' },
+    { label: s.local_only.toLocaleString() + ' local only', value: s.local_only, color:'var(--text-faint)' }
   ]);
 </script>
 
@@ -44,13 +46,13 @@
           </div>
           <div class="labels">
             {#each counts as part}
-              <span><i style:background={part.color}></i>{part.value.toLocaleString()} {part.name}</span>
+              <span><i style:background={part.color}></i>{part.label}</span>
             {/each}
           </div>
         </div>
         <div class="cost">
           <strong>{usd(s.spend.used/1e6)} <span>/ ${(s.daily_cents/100).toFixed(2)}</span></strong>
-          <span>Today · UTC</span>
+          <span>Routine today · UTC</span>
         </div>
       {:else}
         <span class="description">{messages[s.state]}</span>
@@ -58,7 +60,10 @@
       <span class="expand" class:expanded><ChevronDown size={16} /></span>
     </button>
     {#if data && s.local_only && !expanded}
-      <p class="scope">Local-only notes stay searchable. Rill keeps them out of external review.</p>
+      <button class="scope" aria-expanded="false" onclick={()=>expanded=true}>
+        {held.length ? 'Why ' + count(s.local_only, 'memory', 'memories') + ' stayed local' : 'How review works'}
+        <ChevronDown size={14}/>
+      </button>
     {/if}
     {#if s.issue}
       <p class="issue">{label(s.issue)} delayed review.{s.retry_at ? ' Retry after ' + date(s.retry_at,true) + '.' : ''}</p>
@@ -67,18 +72,45 @@
       <div class="explanation">
         <div>
           {#if data}<p>{messages[s.state]}</p>{/if}
-          <p>These totals cover <strong>all projects</strong>. Local-only memories stay searchable. The review policy determines which notes may go to the model.</p>
+          {#if s.all_sources}
+            <p>Automatic review covers all projects and capture sources, including edited memories and outcomes.</p>
+          {:else if eligible && Number.isInteger(s.individually_approved)}
+            <h3>How memories qualified</h3>
+            <dl class="reasons approved">
+              <dt>Approved individually for this revision</dt><dd>{s.individually_approved.toLocaleString()}</dd>
+              <dt>Matched automatic review rules</dt><dd>{(eligible - s.individually_approved).toLocaleString()}</dd>
+            </dl>
+          {/if}
+          {#if held.length}
+            <h3>Why memories stayed local</h3>
+            <dl class="reasons">
+              {#each held as [reason, n]}
+                <dt>{localReason(reason)}</dt><dd>{n.toLocaleString()}</dd>
+              {/each}
+            </dl>
+            <p>Each memory counts once, under the first rule that stopped it. Local memories stay searchable and do not enter the external review queue.</p>
+          {:else if !s.all_sources}
+            <p>Local memories stay searchable. The review policy determines which notes may go to the model.</p>
+          {/if}
+          <p>Totals cover <strong>all projects</strong> at the last check. Each current memory counts once. A review can finish without a finding. Context alone earns no review credit.</p>
           <p>Reviews compare sources, check quotations and flag disagreements. A changed input can retire an entire review, even if the edited note was background context.</p>
           {#if data}<p>Spend includes reservations for calls with unconfirmed charges. The daily limit resets at midnight UTC.</p>{/if}
         </div>
         {#if data}
           <dl>
             <dt>Current sources</dt><dd>{s.current_sources.toLocaleString()}</dd>
+            <dt>Unreviewed</dt><dd>{(s.current_sources - s.reviewed).toLocaleString()}</dd>
             <dt>Published findings</dt><dd>{count(s.facts,'automatic finding')}</dd>
             <dt>Rejected proposals</dt><dd>{s.rejected}</dd>
+            {#if s.withheld_findings > 0}
+              <dt>Findings withheld</dt><dd>{s.withheld_findings.toLocaleString()}</dd>
+            {/if}
             <dt>Hidden reviews</dt><dd>{s.withdrawn_batches}</dd>
             {#if s.deferred_batches}<dt>Deferred reviews</dt><dd>{s.deferred_batches}</dd>{/if}
-            <dt>Lifetime spend</dt><dd>{usd(s.spend.total/1e6)} · {count(s.spend.calls,'call')}</dd>
+            <dt>Lifetime spend · routine</dt><dd>{usd(s.spend.total/1e6)} · {count(s.spend.calls,'call')}</dd>
+            {#if s.backfill_spend}
+              <dt>Separate backfill</dt><dd>{usd(s.backfill_spend.total/1e6)} · {count(s.backfill_spend.calls,'call')}</dd>
+            {/if}
             {#if s.lifetime_cents}<dt>Lifetime limit</dt><dd>{usd(s.lifetime_cents/100)}</dd>{/if}
             <dt>Latest review</dt><dd>{s.last_published ? date(s.last_published,true) : 'None'}</dd>
             <dt>Last checked</dt><dd>{date(s.checked,true)}</dd>
@@ -94,7 +126,11 @@
   button { cursor:pointer; }
   .bar { display:flex; width:100%; gap:clamp(1rem,3vw,3.75rem); align-items:center; text-align:left; padding:.95rem 1.1rem; font-size:.82rem; border-radius:var(--radius); }
   .bar:hover { background:var(--surface-2); }
-  .scope { color:var(--text-dim); font-size:.77rem; margin:-.2rem 1.1rem .78rem; }
+  .scope { display:flex; align-items:center; gap:.32rem; color:var(--accent-hi); font-size:.78rem; padding:.3rem 1.1rem .8rem; }
+  .scope:hover { text-decoration:underline; }
+  h3 { font-size:.9rem; color:var(--text); margin-top:.9rem; }
+  .reasons { margin:.5rem 0 .8rem; grid-template-columns:1fr auto; gap:.4rem 1rem; }
+  .reasons dd { font-weight:600; font-family:var(--font-mono); }
   .state { --tone:var(--text-dim); display:flex; align-items:center; gap:.7rem; }
   .live { --tone:var(--success); }
   .blocked { --tone:var(--warning); }

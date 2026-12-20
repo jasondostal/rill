@@ -40,18 +40,19 @@ type ActivityFinding struct {
 }
 
 type Activity struct {
-	Entries  []DreamEntry `json:"entries"`
-	Coverage string       `json:"coverage,omitempty"`
+	Entries     []DreamEntry `json:"entries"`
+	Coverage    string       `json:"coverage,omitempty"`
+	LocalReason string       `json:"local_reason,omitempty"`
 }
 
 // Only explain the requested source. Never return a policy, hidden page ID
 // or list of private inputs. This is the same revision test as DreamStatus.
-func (r *reviews) coverage(source string, notes []dream.Note) string {
+func (r *reviews) coverage(source string, notes []dream.Note) (coverage, localReason string) {
 	if source == "" {
-		return ""
+		return "", ""
 	}
 	if r.eligible == nil {
-		return "disabled"
+		return "disabled", ""
 	}
 	if !strings.HasPrefix(source, "memory:") {
 		source = "memory:" + source
@@ -62,14 +63,14 @@ func (r *reviews) coverage(source string, notes []dream.Note) string {
 			continue
 		}
 		if r.done[n.ID] {
-			return "reviewed"
+			return "reviewed", ""
 		}
 		if _, ok := r.eligible[n.ID]; ok {
-			return "pending"
+			return "pending", ""
 		}
-		return "local"
+		return "local", string(r.policy.Classify(n))
 	}
-	return "unavailable"
+	return "unavailable", ""
 }
 
 // Use an opaque, stable locator in browser history. Reconciliation can change
@@ -165,5 +166,6 @@ func (s *Store) DreamActivity(ctx context.Context, source string) (*Activity, er
 	slices.SortFunc(result, func(a, b DreamEntry) int {
 		return cmp.Or(b.Published.Compare(a.Published), cmp.Compare(a.ID, b.ID))
 	})
-	return &Activity{Entries: result, Coverage: r.coverage(source, notes)}, nil
+	coverage, reason := r.coverage(source, notes)
+	return &Activity{Entries: result, Coverage: coverage, LocalReason: reason}, nil
 }

@@ -20,6 +20,7 @@
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import Waypoints from '@lucide/svelte/icons/waypoints';
   import { count, label } from '#lib/explore/shared.js';
+  import { coverageLabel } from '#lib/explore/dreams.js';
   import { memoryHref } from '#lib/memory.js';
 
   let range = $state('90d');
@@ -115,7 +116,7 @@
     <a href="/dreams">
       <MoonStar size={18}/><strong>Dreams</strong>
       {#if worker}
-        <span>{label(worker.state)}{worker.daily_cents ? ' · ' + count(worker.facts,'automatic finding') + ' · ' + worker.pending + ' pending' : ''}</span>
+        <span>{label(worker.state)}{worker.daily_cents ? ' · ' + coverageLabel(worker) + ' · ' + count(worker.facts,'automatic finding') : ''}</span>
         {#if worker.conflicts}<span class="warning">{count(worker.conflicts,'conflict')}</span>{/if}
       {/if}
       <ArrowUpRight size={15}/>

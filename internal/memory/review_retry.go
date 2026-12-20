@@ -110,11 +110,23 @@ func (r *reviews) next(notes []dream.Note, failures map[string]deferredReview, d
 		visible := slices.DeleteFunc(slices.Clone(group), func(n dream.Note) bool { return r.withheld[n.ID] })
 		allowSummary := len(group) > 2 && len(visible) == len(group)
 		for {
-			b := dream.Next(visible, r.valid, r.done)
+			var b dream.Batch
+			if r.policy != nil && r.policy.AllSources {
+				for _, n := range visible {
+					if !r.done[n.ID] {
+						b = dream.FocusWithPrior(n, visible, r.valid)
+						break
+					}
+				}
+			} else {
+				b = dream.Next(visible, r.valid, r.done)
+			}
 			if b.Targets == 0 {
 				break
 			}
-			if !d.waiting(failures["dream_retry:p"+b.Page().ID]) {
+			failure := failures["dream_retry:p"+b.Page().ID]
+			if !d.waiting(failure) {
+				b.Attempts = failure.Attempts
 				d.State = "processing"
 				return b
 			}

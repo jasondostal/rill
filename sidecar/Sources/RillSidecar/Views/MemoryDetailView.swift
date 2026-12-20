@@ -67,6 +67,13 @@ struct MemoryDetailView: View {
 		return VStack(alignment: .leading, spacing: 14) {
 			Text(m.text).font(.system(size: 16, weight: .medium)).foregroundColor(t.text)
 				.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+			if let outcome = m.outcome, !outcome.isEmpty {
+				VStack(alignment: .leading, spacing: 4) {
+					Mono("OUTCOME", size: 9, weight: .semibold, color: t.textFaint)
+					Text(outcome).font(.system(size: 13.5)).foregroundColor(t.text)
+						.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+				}
+			}
 			if let d = m.details, !d.isEmpty, d != m.text {
 				Text(d).font(.system(size: 13.5)).foregroundColor(t.textDim)
 					.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

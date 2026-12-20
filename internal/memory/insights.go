@@ -42,11 +42,11 @@ func (s *Store) SetReviewHidden(ctx context.Context, id string, hidden bool) err
 
 type insight struct {
 	RecallFinding
-	level         string
-	updatePassage string // request-local words supporting PossibleUpdate
-	overview      bool
-	inputs        []dream.Ref
-	reviewed      map[string]bool // shared, immutable for the lifetime of this view
+	level          string
+	updatePassage  string // request-local words supporting PossibleUpdate
+	preferOriginal bool   // the direct source answers this query better than its summary
+	overview       bool
+	inputs         []dream.Ref
 }
 
 func convertFact(p dream.Page, f dream.Fact) insight {
@@ -110,7 +110,10 @@ func (a insight) replaces(old insight) bool {
 			if q.ID != prev.ID || prev.Role != "support" && !(old.Kind == "conflict" && prev.Role == "contrary") {
 				continue
 			}
-			if entityPhrase(a.Scope) == entityPhrase(old.Scope) || sameExcerpt(q.Text, prev.Text) {
+			// Passage labels are fixed-width chunks and can contain several
+			// unrelated decisions. Only infer a replacement within the same
+			// scope. Explicit claim-key revisions can still cross a rename.
+			if scope := entityPhrase(a.Scope); scope != "" && scope == entityPhrase(old.Scope) {
 				return true
 			}
 		}
@@ -127,7 +130,6 @@ func (r *reviews) resolve() []insight {
 				continue
 			}
 			v := convertFact(p, f)
-			v.reviewed = r.done
 
 			// Date transient states from the evidence. A prior experimental
 			// milestone cannot describe the current deployment by default.
@@ -305,7 +307,7 @@ func writeInsights(b *strings.Builder, rows []insight) map[string]bool {
 		return covered
 	}
 	b.WriteString("## From the evidence\nThese are interpretations. A past plan does not grant permission.\n")
-	for _, r := range rows {
+	for i, r := range rows {
 		if r.overview {
 			// The handoff has already considered this precise window.
 			// Replaying an earlier, superseded original as an update can
@@ -316,7 +318,13 @@ func writeInsights(b *strings.Builder, rows []insight) map[string]bool {
 		}
 		label := r.Section
 		if r.PossibleUpdate != "" {
-			label = "check newer original · " + label
+			// checkLater sets both fields from the same scoped original.
+			// A later observation about a secondary topic belongs with
+			// that finding. Keep the exact passage and a traceable ID.
+			if i > 0 && r.updatePassage != "" && r.PossibleUpdate != rows[0].PossibleUpdate {
+				fmt.Fprintf(b, "Check this later note before relying on the next interpretation.\nOriginal update (%s) %q\n", r.PossibleUpdate, oneLiner(r.updatePassage))
+			}
+			label = "check newer original " + r.PossibleUpdate + " · " + label
 		} else if r.Historical {
 			label = "earlier report · " + label
 		}

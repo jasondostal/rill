@@ -70,11 +70,12 @@ DEFINE FIELD IF NOT EXISTS origin ON memory TYPE option<record<memory_event>> RE
 DEFINE FIELD IF NOT EXISTS embedding     ON memory TYPE option<array<float>>;
 DEFINE INDEX IF NOT EXISTS idx_memory_emb ON memory FIELDS embedding HNSW DIMENSION 1536 DIST COSINE;
 
--- Full-text search over notes, summaries and details.
+-- Full-text search over notes, structured records and their outcomes.
 DEFINE ANALYZER IF NOT EXISTS ascii TOKENIZERS blank,class FILTERS ascii,lowercase;
 DEFINE INDEX IF NOT EXISTS idx_memory_fts_body ON memory FIELDS body FULLTEXT ANALYZER ascii BM25;
 DEFINE INDEX IF NOT EXISTS idx_memory_fts_summary ON memory FIELDS summary FULLTEXT ANALYZER ascii BM25;
 DEFINE INDEX IF NOT EXISTS idx_memory_fts_details ON memory FIELDS details FULLTEXT ANALYZER ascii BM25;
+DEFINE INDEX IF NOT EXISTS idx_memory_fts_outcome ON memory FIELDS outcome FULLTEXT ANALYZER ascii BM25;
 
 -- Trial dreaming. Manifests reference exact revisions. A separate publication
 -- pointer selects one reviewed run per scope. Derived text never enters memory.

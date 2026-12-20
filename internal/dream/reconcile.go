@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -25,12 +26,69 @@ type comparison struct {
 	Current string `json:"current"`
 }
 
+var correctionCue = regexp.MustCompile(`(?i)\b(?:supersed(?:e[sd]?|ing)|correct(?:s|ed|ion)|no longer|revers(?:e[sd]?|al)|revoked|replaced|changed (?:my|his|her|their|our) mind|lifted|withdrew|withdrawn)\b`)
+
+// FocusWithPrior lets an explicit correction reach a previous reading
+// even if some of its context has aged out of the project overview. Take
+// at most one earlier review, including every original it depended on.
+// This never changes which single revision receives credit.
+func FocusWithPrior(target Note, visible []Note, prior []Page) Batch {
+	b := Focus(target, visible)
+	if len(b.Notes) < 2 || len(prior) == 0 || !correctionCue.MatchString(target.Text+" "+target.Outcome) {
+		return b
+	}
+	live := make(map[string]time.Time)
+	notes := make(map[string]Note)
+	for _, n := range visible {
+		if n.Project == target.Project {
+			live[n.ID], notes[n.ID] = n.Updated, n
+		}
+	}
+	for _, anchor := range b.Notes[1:] {
+		if !anchor.Updated.Before(target.Updated) {
+			continue
+		}
+		for _, p := range prior {
+			if p.Overview || p.Project != target.Project || !p.Current(live) ||
+				!slices.ContainsFunc(p.Inputs[:p.Targets], func(r Ref) bool { return r.ID == anchor.ID }) {
+				continue
+			}
+			var relevant []Fact
+			for _, f := range p.Facts {
+				if slices.ContainsFunc(f.Quotes, func(q Quote) bool { return q.Role == "support" && q.ID == anchor.ID }) {
+					relevant = append(relevant, f)
+				}
+			}
+			if len(relevant) == 0 {
+				continue
+			}
+			packet := slices.Clone(b.Notes)
+			for _, ref := range p.Inputs {
+				if !slices.ContainsFunc(packet, func(n Note) bool { return n.ID == ref.ID }) {
+					packet = append(packet, notes[ref.ID])
+				}
+			}
+			size := 0
+			for _, n := range packet {
+				size += len(n.Text) + len(n.Outcome)
+			}
+			if len(packet) <= maxNew+maxContext && size <= maxBody {
+				p.Facts = relevant
+				b.Prior, b.Notes = []Page{p}, packet
+				return b
+			}
+		}
+	}
+	return b
+}
+
 func revisionChoices(b Batch, policy *Policy) (map[string]Fact, map[string]any) {
 	// Share no extra sources, notes, identifiers or model metadata. A
 	// prior claim helps identify the question, never proves its answer.
 	prior := map[string]Fact{}
 	wire := map[string]any{}
-	if !b.Overview {
+	if !b.Overview && (!policy.AllSources || b.Targets != 1 || len(b.Notes) == 0 ||
+		!correctionCue.MatchString(b.Notes[0].Text+" "+b.Notes[0].Outcome)) {
 		return prior, wire
 	}
 	labels := map[string]string{}
@@ -52,7 +110,7 @@ func revisionChoices(b Batch, policy *Policy) (map[string]Fact, map[string]any) 
 					return prior, wire
 				}
 				key := f.Key()
-				if seen[key] || policy.exclude.MatchString(f.Text) || !safeText(f.Text, 520) {
+				if seen[key] || policy.excludes(f.Text) || !safeText(f.Text, 520) {
 					continue
 				}
 				var refs []string

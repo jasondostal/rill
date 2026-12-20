@@ -22,6 +22,9 @@ var checkPrompt string
 //go:embed reconcile.txt
 var reconcilePrompt string
 
+//go:embed focus.txt
+var focusPrompt string
+
 type Quote struct {
 	ID   string `json:"id"`
 	Role string `json:"role"`
@@ -96,7 +99,7 @@ func factSchema(labels []string, overview bool) obj {
 
 func clean(text string) string { return strings.Join(strings.Fields(text), " ") }
 func safeText(text string, limit int) bool {
-	return clean(text) != "" && utf8.RuneCountInString(text) <= limit && !sensitive.MatchString(text)
+	return clean(text) != "" && utf8.RuneCountInString(text) <= limit && !privateValues.MatchString(text)
 }
 
 // A plausible paraphrase is not a citation. Validate literal evidence
@@ -177,12 +180,18 @@ func Review(b Batch, policy *Policy, call Complete) (Page, error) {
 		labels[key] = i
 		keys = append(keys, key)
 		spans[key] = passages(n)
+		if len(spans[key]) == 0 {
+			return Page{}, ErrPolicy
+		}
 		row := obj{"passages": spans[key], "filed": n.Created.UTC().Format("2006-01-02"), "new": i < b.Targets}
+		if !n.Updated.Equal(n.Created) {
+			row["revised"] = n.Updated.UTC().Format("2006-01-02")
+		}
 		if n.Open {
 			row["open"] = true
 		}
 		if n.Outcome != "" {
-			row["outcome"] = n.Outcome
+			row["outcome"] = strings.Join(disclosedParts(n.Outcome), " [omitted] ")
 		}
 		row["id"] = key
 		records = append(records, row)
@@ -191,10 +200,41 @@ func Review(b Batch, policy *Policy, call Complete) (Page, error) {
 	page.Model = Model
 	page.Provider = Provider
 	prompt := extractPrompt
+	focused := policy.AllSources && !b.Overview
+	if focused {
+		if b.Targets != 1 {
+			return Page{}, ErrPolicy
+		}
+		prompt = focusPrompt
+	}
 	if b.Overview {
 		prompt = summaryPrompt
 	}
-	raw, fee, err := call(prompt, obj{"records": records}, "facts", factSchema(keys, b.Overview), 8000)
+	format := factSchema(keys, b.Overview)
+	if focused {
+		facts := format["properties"].(obj)["facts"].(obj)
+		facts["maxItems"] = 3
+		fields := facts["items"].(obj)["properties"].(obj)
+		link := fields["relation"].(obj)["properties"].(obj)
+		link["from"].(obj)["description"] = "The named person, thing, feature or project that performs the action. Use a real name from the target passage. No labels such as n1."
+		link["predicate"].(obj)["description"] = "A short verb phrase of one to five words. Keep the affected item in to."
+		fields["salience"].(obj)["description"] = "Use reference for technical details and past events. Only explicit, enduring identity, collaboration, preference or constraint can be standing."
+		// Replaying an identical temperature-zero request can reproduce
+		// the same malformed link indefinitely. Narrow the next draft
+		// while preserving all citation and support checks.
+		if b.Attempts > 0 {
+			prompt += "\nThe previous draft failed validation. Select at most one clear fact. Use a brief verb in predicate. Put the affected item in to. Cite the exact passage labels for the subject and every detail, including numbers."
+			facts["maxItems"] = 1
+			link["predicate"].(obj)["maxLength"] = 28
+			if b.Attempts > 1 {
+				prompt += "\nChoose a simple reference observation supported within one passage. An empty result is valid when no observation qualifies."
+				fields["kind"] = choice([]string{"report"})
+				fields["salience"] = choice([]string{"reference"})
+				fields["quotes"].(obj)["maxItems"] = 1
+			}
+		}
+	}
+	raw, fee, err := call(prompt, obj{"records": records}, "facts", format, 8000)
 	if err != nil {
 		return page, err
 	}
@@ -215,11 +255,23 @@ func Review(b Batch, policy *Policy, call Complete) (Page, error) {
 			f.Quotes = append(f.Quotes, Quote{ID: q.ID, Role: q.Role, Text: resolvePassage(spans[q.ID], q.Passage)})
 		}
 		checkDisagreement(&f, spans)
-		if !validate(f, b, labels) || policy.exclude.MatchString(strings.Join([]string{f.Subject, f.Predicate, f.Object, f.Scope, f.Text}, "\n")) {
+		if focused && !slices.ContainsFunc(f.Quotes, func(q Quote) bool {
+			return q.ID == "n1" && q.Role == "support"
+		}) {
 			page.Invalid++
 			page.Rejected++
 			continue
 		}
+		if !validate(f, b, labels) || policy.excludes(strings.Join([]string{f.Subject, f.Predicate, f.Object, f.Scope, f.Text}, "\n")) {
+			page.Invalid++
+			page.Rejected++
+			continue
+		}
+		if !completeSupport(&f, spans) {
+			page.Rejected++
+			continue
+		}
+		completeSubject(&f, spans)
 		key := fmt.Sprintf("f%d", i+1)
 		proposals[key] = f
 		allowed = append(allowed, key)
@@ -235,10 +287,14 @@ func Review(b Batch, policy *Policy, call Complete) (Page, error) {
 	// Force a separate decision on every proposed statement and link.
 	// A decoder can silently stop an array of accepted IDs at any point.
 	reviews := obj{}
+	links := obj{}
 	verdict := choice([]string{"supported", "withhold"})
 	for _, key := range allowed {
+		f := proposals[key]
+		links[key] = strings.Join([]string{f.Subject, f.Predicate, f.Object}, " ")
 		reviews[key] = schema(obj{"statement": verdict, "link": verdict})
 	}
+	evidence["links"] = links
 	response := obj{"reviews": schema(reviews)}
 	prior, wire := revisionChoices(b, policy)
 	if len(prior) > 0 {
@@ -250,6 +306,9 @@ func Review(b Batch, policy *Policy, call Complete) (Page, error) {
 		}
 		response["updates"] = schema(decisions)
 		audit += reconcilePrompt
+		if focused {
+			audit += "\nReplace a prior claim only if n1 itself explicitly changes the same point. Preserve independent restrictions in the same record."
+		}
 	}
 	raw, fee, err = call(audit, evidence, "checks", schema(response), 3000)
 	if err != nil {
@@ -282,11 +341,11 @@ func Review(b Batch, policy *Policy, call Complete) (Page, error) {
 	}
 	accepted := map[string]int{}
 	for _, key := range allowed {
-		if d := checked.Reviews[key]; d.Statement != "supported" || d.Link != "supported" {
+		f := proposals[key]
+		if d := checked.Reviews[key]; d.Statement != "supported" || d.Link != "supported" || !groundedRelation(f) {
 			page.Rejected++
 			continue
 		}
-		f := proposals[key]
 		for j, q := range f.Quotes {
 			f.Quotes[j].ID = b.Notes[labels[q.ID]].ID
 		}

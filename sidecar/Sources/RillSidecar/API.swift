@@ -17,6 +17,7 @@ struct Memory: Identifiable, Decodable, Equatable {
 	let memory: String?
 	let summary: String?
 	let details: String?
+	let outcome: String?
 	let kind: String
 	let author: String?
 	let project: String?
@@ -28,7 +29,7 @@ struct Memory: Identifiable, Decodable, Equatable {
 	var canEdit: Bool { memory != nil && kind == "note" }
 
 	enum CodingKeys: String, CodingKey {
-		case id, memory, summary, details, kind, author, project, pinned
+		case id, memory, summary, details, outcome, kind, author, project, pinned
 		case createdAt = "created_at"
 		case mentionedEntities = "mentioned_entities"
 	}

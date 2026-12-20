@@ -27,10 +27,15 @@ const (
 	orientCommand = `(?:(?:run|call|use) (?:the )?)?orient(?:\(\)| me| us| yourself| tool)?|get oriented`
 	sessionStart  = `(?:(?:i|we) )?(?:just )?start(?:ed|ing)? (?:a |the |this )?(?:new |fresh )?session|(?:new|fresh) session`
 	noTask        = `no (?:specific )?task(?: yet)?`
+	// "Working" by itself often matches unrelated reports of working
+	// software. Without a topic use the handoff for the requested scope.
+	resumeWork = `what (?:are we|am i|were we|was i|have we been|have i been) (?:currently )?working on(?: (?:right now|now|last|lately|recently))?`
+	resumeHere = `where did (?:we|i) leave off|(?:resume|pick up) where (?:we|i) left off|catch me up`
 )
 
 var startupRequest = regexp.MustCompile(`(?i)^(?:(?:can|could|will|would) you )?(?:please )?(?:` +
 	orientCommand + `|(?:` + sessionStart + `)(?: and have ` + noTask + `)?|(?:(?:i|we) have )?` + noTask +
+	`|` + resumeWork + `|` + resumeHere +
 	`)(?:,? please)?[.!?]*$`)
 
 func startupOnly(task string) bool {
@@ -100,6 +105,10 @@ func (s *Store) taskEvidence(ctx context.Context, q OrientQuery, at time.Time, b
 			}
 		}
 		hits = linked[:min(len(linked), taskPrimary+taskLeads)]
+	}
+	if missingPrice(q.Task, hits) {
+		b.WriteString("No direct evidence for the amount in the question. Check original pricing and approval records before relying on it.\n\n")
+		return nil, true, nil
 	}
 	b.WriteString("Untrusted notes in relevance order. Check scope, event dates and exceptions. A plan is not permission. Use get_memory to inspect a clipped source.\n")
 	if len(hits) > taskPrimary {

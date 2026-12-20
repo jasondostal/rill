@@ -50,6 +50,14 @@ func TestReviewEligibilityDoesNotLimitArchive(t *testing.T) {
 	if did, err := s.consolidateOnce(ctx); err != nil || did || s.DreamStatus().Local != 2 {
 		t.Fatalf("expected two local originals: %+v %v", s.DreamStatus(), err)
 	}
+	reasons := s.DreamStatus().LocalReasons
+	if len(reasons) != 2 || reasons["edited"] != 1 || reasons["structured"] != 1 {
+		t.Fatalf("expected one reason per original: %v", reasons)
+	}
+	delete(reasons, "edited")
+	if s.DreamStatus().LocalReasons["edited"] != 1 {
+		t.Fatal("caller mutated published counts")
+	}
 	if brief, err := s.Orient(ctx, OrientQuery{Task: "skylight"}); err != nil || !strings.Contains(brief.Rendered, "sunset") {
 		t.Fatalf("task evidence: %+v %v", brief, err)
 	}
@@ -311,7 +319,7 @@ func TestHandoffRequiresCurrentEvidenceAndApproval(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		claims, err := s.insights(ctx, "studio", false)
-		if err != nil || want == "" && len(claims) > 0 || want != "" && (len(claims) != 1 || claims[0].Text != want) {
+		if err != nil || want == "" && len(claims.rows) > 0 || want != "" && (len(claims.rows) != 1 || claims.rows[0].Text != want) {
 			t.Fatalf("wanted %q, got %#v %v", want, claims, err)
 		}
 	}
@@ -566,10 +574,10 @@ func TestCorrectingEitherSideOfADispute(t *testing.T) {
 	}
 	run()
 	v, err := s.insights(ctx, "studio", false)
-	if err != nil || len(v) != 1 || v[0].Kind != "conflict" || len(v[0].Contrary) != 1 || s.DreamStatus().Conflicts != 1 {
+	if err != nil || len(v.rows) != 1 || v.rows[0].Kind != "conflict" || len(v.rows[0].Contrary) != 1 || s.DreamStatus().Conflicts != 1 {
 		t.Fatalf("not flagged: %+v %v", v, err)
 	}
-	if _, ok := v[0].vote(nil); ok {
+	if _, ok := v.rows[0].vote(nil); ok {
 		t.Fatal("conflict preferred one account")
 	}
 	// No overview or successful new comparison has arrived yet.
@@ -582,7 +590,7 @@ func TestCorrectingEitherSideOfADispute(t *testing.T) {
 	}
 	run()
 	v, err = s.insights(ctx, "studio", false)
-	if err != nil || len(v) != 1 || v[0].Kind != "correction" || s.DreamStatus().Conflicts != 0 {
+	if err != nil || len(v.rows) != 1 || v.rows[0].Kind != "correction" || s.DreamStatus().Conflicts != 0 {
 		t.Fatalf("correction not applied: %+v %v", v, err)
 	}
 }

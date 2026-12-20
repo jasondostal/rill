@@ -36,6 +36,11 @@ func TestLocalHelper(t *testing.T) {
 			if req.View != view || req.Body == "" || len(req.Rows) != 0 || req.Query != "" {
 				os.Exit(7)
 			}
+		} else if req.Mode == "compare" {
+			if req.View != view || len(req.Rows) != 0 || len(req.Passages) != 2 {
+				os.Exit(8)
+			}
+			b.Scores = []float64{-8, 4}
 		} else if req.Mode == "load" {
 			if len(req.Rows) == 0 || req.View == view {
 				os.Exit(3)
@@ -402,13 +407,16 @@ func TestLocalAlternatingViews(t *testing.T) {
 			mode    string
 			project bool
 		}{{"recall", false}, {"orient", false}, {"recall", true}, {"orient", true}} {
-			where, want := "is_active = true", "public"
+			q, want := RecallQuery{}, "public"
+			if test.project {
+				q.Project = "red"
+			}
+			where := q.where("")
 			if test.mode == "orient" {
-				where += " AND due_at IS NONE"
+				where = store.taskWhere(q.Project, time.Now())
 				want = "due"
 			}
 			if test.project {
-				where += " AND project = 'red'"
 				want = "project_" + want
 			}
 			result := store.localSearch(t.Context(), p, localJob{

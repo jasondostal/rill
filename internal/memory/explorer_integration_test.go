@@ -180,6 +180,9 @@ func TestSourceCoverageBeforeFirstReview(t *testing.T) {
 		if err != nil || got.Coverage != want || len(got.Entries) != 0 {
 			t.Fatalf("want %q, got %+v (%v)", want, got, err)
 		}
+		if want == "local" && got.LocalReason != "edited" || want != "local" && got.LocalReason != "" {
+			t.Fatalf("unexpected reason for %q: %q", want, got.LocalReason)
+		}
 	}
 	check(manual, note.MemoryID, "disabled")
 	check(s, note.MemoryID, "pending")

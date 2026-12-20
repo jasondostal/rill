@@ -67,6 +67,9 @@ type Batch struct {
 	Notes    []Note
 	Targets  int
 	Prior    []Page
+	// Earlier invalid responses for this exact manifest. A retry
+	// changes the request, never the target or its receipt identity.
+	Attempts int
 }
 
 func (b Batch) Page() Page {
@@ -96,6 +99,43 @@ func terms(text string) map[string]bool {
 
 func textKey(n Note) string {
 	return strings.Join(strings.Fields(n.Text), " ") + "\x00" + strings.Join(strings.Fields(n.Outcome), " ")
+}
+
+// Focus reviews exactly one revision in an archive. Look in both time
+// directions, including later originals that haven't had their own turn
+// yet. Only the first record will receive credit for a completed review.
+// The caller supplies the current, authorized, non-withdrawn group.
+func Focus(target Note, group []Note) Batch {
+	if target.ID == "" || len(target.Text)+len(target.Outcome) > maxBody {
+		return Batch{}
+	}
+	notes := []Note{target}
+	context := map[string]bool{}
+	for _, n := range group {
+		if n.Project == target.Project && n.ID != target.ID && !context[n.ID] {
+			context[n.ID] = true
+			notes = append(notes, n)
+		}
+	}
+	b := Next(notes, nil, context)
+	if len(b.Notes) <= 4 {
+		return b
+	}
+	// Keep the two strongest lexical matches and look for the other
+	// side of an event. Avoid filling a packet with one point in time.
+	chosen := b.Notes[:3:3]
+	later := func(n Note) bool { return n.Updated.After(target.Updated) }
+	i := 3
+	if later(chosen[1]) == later(chosen[2]) {
+		for j := 3; j < len(b.Notes); j++ {
+			if later(b.Notes[j]) != later(chosen[1]) {
+				i = j
+				break
+			}
+		}
+	}
+	b.Notes = append(chosen, b.Notes[i])
+	return b
 }
 
 // Next uses previously checked sources from the same project. Assemble

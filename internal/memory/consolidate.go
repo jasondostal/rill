@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -27,23 +28,29 @@ type consolidation struct {
 }
 
 type DreamStatus struct {
-	Deferred      int        `json:"deferred_batches,omitempty"`
-	RetryAt       *time.Time `json:"retry_at,omitempty"`
-	State         string     `json:"state"`
-	Issue         string     `json:"issue,omitempty"`
-	Checked       time.Time  `json:"checked"`
-	Latest        *time.Time `json:"last_published,omitempty"`
-	Active        int        `json:"current_sources"`
-	Local         int        `json:"local_only"`
-	Pending       int        `json:"pending"`
-	Reviewed      int        `json:"reviewed"`
-	Rejected      int        `json:"rejected"`
-	Withheld      int        `json:"withdrawn_batches"`
-	Facts         int        `json:"facts"`
-	Conflicts     int        `json:"conflicts"`
-	DailyCents    int64      `json:"daily_cents"`
-	LifetimeCents int64      `json:"lifetime_cents,omitempty"`
-	Spend         Spend      `json:"spend"`
+	Deferred         int            `json:"deferred_batches,omitempty"`
+	RetryAt          *time.Time     `json:"retry_at,omitempty"`
+	State            string         `json:"state"`
+	Issue            string         `json:"issue,omitempty"`
+	Checked          time.Time      `json:"checked"`
+	Latest           *time.Time     `json:"last_published,omitempty"`
+	Active           int            `json:"current_sources"`
+	AllSources       bool           `json:"all_sources"`
+	Unreviewed       int            `json:"unreviewed"`
+	Local            int            `json:"local_only"`
+	LocalReasons     map[string]int `json:"local_reasons,omitempty"`
+	Approved         int            `json:"individually_approved"`
+	Pending          int            `json:"pending"`
+	Reviewed         int            `json:"reviewed"`
+	Rejected         int            `json:"rejected"`
+	Withheld         int            `json:"withdrawn_batches"`
+	WithheldFindings int            `json:"withheld_findings"`
+	Facts            int            `json:"facts"`
+	Conflicts        int            `json:"conflicts"`
+	DailyCents       int64          `json:"daily_cents"`
+	LifetimeCents    int64          `json:"lifetime_cents,omitempty"`
+	Spend            Spend          `json:"spend"`
+	BackfillSpend    *Spend         `json:"backfill_spend,omitempty"`
 }
 
 func (s *Store) DreamStatus() DreamStatus {
@@ -51,7 +58,13 @@ func (s *Store) DreamStatus() DreamStatus {
 		return DreamStatus{State: "manual"}
 	}
 	if d := s.auto.status.Load(); d != nil {
-		return *d
+		out := *d
+		out.LocalReasons = maps.Clone(d.LocalReasons)
+		if d.BackfillSpend != nil {
+			copy := *d.BackfillSpend
+			out.BackfillSpend = &copy
+		}
+		return out
 	}
 	return DreamStatus{State: "starting"}
 }
@@ -205,6 +218,7 @@ func (s *Store) consolidateOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	d.Active = len(notes)
+	d.AllSources = a.policy.AllSources
 	rows, err := s.pages(ctx, "true")
 	if err != nil {
 		return false, err
@@ -215,7 +229,10 @@ func (s *Store) consolidateOnce(ctx context.Context) (bool, error) {
 	}
 	eligible, done, valid := r.eligible, r.done, r.valid
 	d.Local = d.Active - len(eligible)
+	d.LocalReasons = r.localReasons
+	d.Approved = r.approved
 	d.Withheld = len(r.hidden)
+	d.WithheldFindings = r.withheldFindings
 	for _, p := range valid {
 		if d.Latest == nil {
 			d.Latest = &p.At
@@ -230,9 +247,20 @@ func (s *Store) consolidateOnce(ctx context.Context) (bool, error) {
 		}
 	}
 	d.Reviewed, d.Pending = len(done), len(eligible)-len(done)
+	// A drained queue can still leave most of the archive unreviewed.
+	d.Unreviewed = d.Active - d.Reviewed
 	d.Spend, err = m.usage(ctx)
 	if err != nil {
 		return false, err
+	}
+	// A separately funded import is visible here. The automatic worker
+	// can neither draw from its allowance nor reset its reservations.
+	var backfill []Spend
+	if err := s.db.First(ctx, "SELECT day, used, total, calls FROM dream_meter:backfill;", &backfill); err != nil {
+		return false, err
+	}
+	if len(backfill) != 0 {
+		d.BackfillSpend = &backfill[0]
 	}
 	if a.complete == nil {
 		d.State = "paused"

@@ -348,8 +348,18 @@ func dreamStatusCmd() *cobra.Command {
 			if d.Checked.IsZero() || d.DailyCents == 0 {
 				return nil
 			}
-			fmt.Fprintf(out, "%d reviewed, %d pending, %d local only\n%d findings, %d unresolved conflicts, %d rejected, %d withdrawn reviews\n", d.Reviewed, d.Pending, d.Local, d.Facts, d.Conflicts, d.Rejected, d.Withheld)
-			fmt.Fprintf(out, "%s UTC  $%.6f of $%.2f reserved or used today\n", d.Spend.Day, float64(d.Spend.Used)/1e6, float64(d.DailyCents)/100)
+			fmt.Fprintf(out, "%d of %d current memories reviewed, %d unreviewed (%d queued, %d local only)\n", d.Reviewed, d.Active, d.Unreviewed, d.Pending, d.Local)
+			if d.AllSources {
+				fmt.Fprintln(out, "Review enabled for all projects and capture sources")
+			}
+			fmt.Fprintf(out, "%d findings, %d unresolved conflicts, %d rejected, %d withdrawn reviews\n", d.Facts, d.Conflicts, d.Rejected, d.Withheld)
+			if d.WithheldFindings > 0 {
+				fmt.Fprintf(out, "Individual findings withheld  %d\n", d.WithheldFindings)
+			}
+			fmt.Fprintf(out, "%s UTC  $%.6f of $%.2f reserved or used for routine review today\n", d.Spend.Day, float64(d.Spend.Used)/1e6, float64(d.DailyCents)/100)
+			if b := d.BackfillSpend; b != nil {
+				fmt.Fprintf(out, "Separate backfill  $%.6f reserved or used over %d calls\n", float64(b.Total)/1e6, b.Calls)
+			}
 			fmt.Fprintln(out, "Checked", d.Checked.Format(time.RFC3339))
 			if d.Deferred > 0 {
 				fmt.Fprintln(out, "Deferred reviews", d.Deferred)

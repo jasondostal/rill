@@ -76,7 +76,7 @@ func TestOrientStartupRequestKeepsScopeWithoutSearching(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, task := range []string{"Can you orient?", "Starting a new session.", "No task yet"} {
+		for _, task := range []string{"Can you orient?", "Starting a new session.", "No task yet", "What are we working on?", "Where did we leave off?"} {
 			got, err := s.Orient(ctx, OrientQuery{Project: project, Task: task})
 			if err != nil || got.Scope != blank.Scope || got.Rendered != blank.Rendered {
 				t.Errorf("unexpected search for %q in %q: %v", task, project, err)

@@ -246,6 +246,9 @@ func memRecallCmd() *cobra.Command {
 			}
 			for _, h := range res.Memories {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s [%s] %s\n", h.ID, h.Kind, cmp.Or(h.Memory, h.Summary))
+				if h.Outcome != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), "[Outcome]", h.Outcome)
+				}
 				if (flagStrategy == "literal" || flagStrategy == "text") && h.Details != "" {
 					fmt.Fprintln(cmd.OutOrStdout(), h.Details)
 				}

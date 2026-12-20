@@ -13,6 +13,8 @@ func TestStandaloneStartupRequests(t *testing.T) {
 		"orient()", "Please orient me.", "Can you orient?", "Could you please run orient?",
 		"Get oriented, please", "STARTING a fresh session", "New session.",
 		"I just started a session and have no task yet.", "We have no specific task yet",
+		"What are we working on right now?", "What have I been working on lately?",
+		"Where did we leave off?", "Could you pick up where we left off?", "Catch me up!",
 	} {
 		if !startupOnly(task) {
 			t.Errorf("searched without a subject: %q", task)
@@ -23,6 +25,8 @@ func TestStandaloneStartupRequests(t *testing.T) {
 		"New session timeout", "starting a session on a phone", "When did the session start?",
 		"No task yet for the museum?", "No task assigned", "Orient Express", `"orient"`,
 		"Please orient. Which version shipped?", "orient\ncheck the rollout", "Help me get oriented in Paris",
+		"What are we working on for the opening?", "What were we working on in March?",
+		"Where did we leave off with the lighthouse?", "Catch me up on the forecast",
 	} {
 		if startupOnly(task) {
 			t.Errorf("dropped a real task: %q", task)
@@ -83,7 +87,7 @@ func TestQuestionKeywords(t *testing.T) {
 func TestKeywordSQL(t *testing.T) {
 	q := RecallQuery{Project: "film", Author: "jane"}
 	stmt := keywordSQL([]string{"atlas", "light box"}, 5, q.where(""))
-	for n := 1; n <= 6; n++ {
+	for n := 1; n <= 8; n++ {
 		if strings.Count(stmt, fmt.Sprintf("@%d@", n)) != 1 || strings.Count(stmt, fmt.Sprintf("search::score(%d)", n)) != 1 {
 			t.Fatalf("unpaired reference %d in %s", n, stmt)
 		}
@@ -92,7 +96,7 @@ func TestKeywordSQL(t *testing.T) {
 		t.Fatal(stmt)
 	}
 	raw := "a\"b'c"
-	if q := keywordSQL([]string{raw}, 5, "is_active = true"); strings.Count(q, EscapeStr(raw)) != 3 {
+	if q := keywordSQL([]string{raw}, 5, "is_active = true"); strings.Count(q, EscapeStr(raw)) != 4 {
 		t.Fatal(q)
 	}
 }

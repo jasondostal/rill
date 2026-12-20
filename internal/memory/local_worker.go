@@ -38,27 +38,29 @@ type localNote struct {
 }
 
 type localMessage struct {
-	Slot   int         `json:"slot,omitempty"`
-	Seq    uint64      `json:"seq"`
-	View   uint64      `json:"view"`
-	Mode   string      `json:"mode"`
-	Rows   []localNote `json:"rows,omitempty"`
-	Body   string      `json:"body,omitempty"`
-	Query  string      `json:"query,omitempty"`
-	K      int         `json:"k,omitempty"`
-	Scoped bool        `json:"scoped,omitempty"`
+	Slot     int         `json:"slot,omitempty"`
+	Seq      uint64      `json:"seq"`
+	View     uint64      `json:"view"`
+	Mode     string      `json:"mode"`
+	Rows     []localNote `json:"rows,omitempty"`
+	Body     string      `json:"body,omitempty"`
+	Query    string      `json:"query,omitempty"`
+	Passages []string    `json:"passages,omitempty"`
+	K        int         `json:"k,omitempty"`
+	Scoped   bool        `json:"scoped,omitempty"`
 }
 
 type localReply struct {
-	Weak         bool   `json:"weak,omitempty"`
-	TopicOnly    bool   `json:"topic_only,omitempty"`
-	Seq          uint64 `json:"seq"`
-	View         uint64 `json:"view"`
-	Hits         []int  `json:"hits"`
-	Identifier   []int  `json:"identifier,omitempty"`
-	CheckEarlier []int  `json:"check_earlier,omitempty"`
-	Naming       int    `json:"naming,omitempty"`
-	Unfamiliar   bool   `json:"unfamiliar,omitempty"`
+	Weak         bool      `json:"weak,omitempty"`
+	TopicOnly    bool      `json:"topic_only,omitempty"`
+	Seq          uint64    `json:"seq"`
+	View         uint64    `json:"view"`
+	Hits         []int     `json:"hits"`
+	Scores       []float64 `json:"scores,omitempty"`
+	Identifier   []int     `json:"identifier,omitempty"`
+	CheckEarlier []int     `json:"check_earlier,omitempty"`
+	Naming       int       `json:"naming,omitempty"`
+	Unfamiliar   bool      `json:"unfamiliar,omitempty"`
 }
 
 var errWorker = errors.New("local ranking unavailable")
@@ -168,6 +170,13 @@ func (p *rankProcess) exchange(ctx context.Context, m localMessage, n int) (loca
 
 func (r localReply) valid(m localMessage, count int) bool {
 	if r.Seq != m.Seq || r.View != m.View || r.Hits == nil || len(r.Hits) > m.K {
+		return false
+	}
+	if m.Mode == "compare" {
+		return len(m.Passages) > 0 && len(m.Passages) <= 8 && len(r.Scores) == len(m.Passages) &&
+			len(r.Hits) == 0 && r.Naming == 0 && !r.TopicOnly && !r.Weak && !r.Unfamiliar && r.Identifier == nil && r.CheckEarlier == nil
+	}
+	if r.Scores != nil {
 		return false
 	}
 	if r.TopicOnly && !(m.Mode == "orient" && len(r.Hits) == 0 || m.Mode == "recall" && r.Weak) {

@@ -48,6 +48,7 @@ type MemoryHit struct {
 	Memory     string         `json:"memory,omitempty"`
 	Summary    string         `json:"summary,omitempty"`
 	Details    string         `json:"details,omitempty"`
+	Outcome    string         `json:"outcome,omitempty"`
 	Kind       string         `json:"kind"`
 	Project    string         `json:"project,omitempty"`
 	Author     string         `json:"author,omitempty"`
@@ -214,7 +215,8 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 		topicOnly = keywordProjectOnly(q.Query, lexical)
 		weak = weak || topicOnly
 	}
-	if s.Freeform() && !q.filteredEvidence() && !topicOnly {
+	priceMissing := s.Freeform() && !q.filteredEvidence() && missingPrice(q.Query, local, lexical, vector)
+	if s.Freeform() && !q.filteredEvidence() && !topicOnly && !priceMissing {
 		// Short topic queries can match several revisions of the same
 		// decision. Check the first page of direct hits for shared citations.
 		anchors := seeds[:min(2, len(seeds))]
@@ -240,7 +242,8 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 		if err != nil {
 			degraded("consolidation", nil)
 		} else {
-			for _, claim := range relevantInsights(q.Query, automatic, anchors, q.K) {
+			matches := automatic.relevant(q.Query, anchors, q.K)
+			for _, claim := range s.compareEvidence(ctx, q.Query, matches, anchors) {
 				if len(result.Findings) >= q.K {
 					break
 				}
@@ -285,7 +288,9 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 		result.Memories = result.Memories[:min(q.K, len(result.Memories))]
 	}
 	if len(result.Memories) > 0 {
-		if weak && len(result.Findings) == 0 && !graph.exactEntity {
+		if priceMissing {
+			result.Caution = "No direct evidence for the requested amount. These are related leads only."
+		} else if weak && len(result.Findings) == 0 && !graph.exactEntity {
 			result.Caution = "Weak matches. Check the original notes before relying on these leads. A similar topic does not establish a decision."
 		}
 		ents, err := s.entitiesMentionedBy(ctx, result.Memories)
@@ -426,7 +431,7 @@ func rankLists(lists []rankedList, q RecallQuery, at time.Time) []MemoryHit {
 	return out
 }
 
-const recallFields = `id, body AS memory, summary, details, kind, project, author, tags, valence, created_at, updated_at,
+const recallFields = `id, body AS memory, summary, details, outcome, kind, project, author, tags, valence, created_at, updated_at,
         valid_from, valid_until, origin, origin.channel AS source`
 
 func (q RecallQuery) where(prefix string) string {
@@ -436,6 +441,12 @@ func (q RecallQuery) where(prefix string) string {
 	}
 	if q.Project != "" {
 		filters = append(filters, prefix+"project = "+EscapeStr(q.Project))
+	} else if !q.filteredEvidence() && !q.wordSearch() {
+		// Project rules apply only in their own project. In particular,
+		// moving an obsolete rule to an archive must not keep surfacing
+		// it as global guidance. Ordinary evidence still spans projects.
+		// Explicit rule and wording searches retain the original record.
+		filters = append(filters, "("+prefix+"kind != 'rule' OR "+prefix+"project IS NONE)")
 	}
 	if q.Author != "" {
 		filters = append(filters, prefix+"author = "+EscapeStr(q.Author))

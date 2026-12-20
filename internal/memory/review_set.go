@@ -13,24 +13,69 @@ import (
 // didn't cite. Do the same policy and dependency checks on both worker and
 // read paths. A restart with a narrower policy must also narrow the view.
 type reviews struct {
+	policy                    *dream.Policy
+	localReasons              map[string]int
+	approved                  int
 	eligible                  map[string]time.Time
 	groups                    map[string][]dream.Note
 	done, summaries, withheld map[string]bool
 	valid, hidden             []dream.Page
 	retired                   map[string]bool
+	withheldFindings          int
 }
 
 func (r *reviews) excludes(p dream.Page) bool {
 	return slices.ContainsFunc(p.Inputs, func(v dream.Ref) bool { return r.withheld[v.ID] })
 }
 
+// Filter the private copy decoded from the receipt before it can replace
+// earlier findings or be reused as prior knowledge. Revision.By indexes the
+// original fact list, so dropping one entry must also remap surviving links.
+func withholdFindings(p *dream.Page, ids map[string]bool) int {
+	if len(ids) == 0 {
+		return 0
+	}
+	positions := make([]int, len(p.Facts))
+	kept := p.Facts[:0]
+	for i, f := range p.Facts {
+		if ids[convertFact(*p, f).activityID()] {
+			positions[i] = -1
+			continue
+		}
+		positions[i] = len(kept)
+		kept = append(kept, f)
+	}
+	if len(kept) == len(p.Facts) {
+		return 0
+	}
+	links := p.Revisions[:0]
+	for _, v := range p.Revisions {
+		if v.By >= 0 && v.By < len(positions) && positions[v.By] >= 0 {
+			v.By = positions[v.By]
+			links = append(links, v)
+		}
+	}
+	n := len(p.Facts) - len(kept)
+	clear(p.Facts[len(kept):])
+	p.Facts, p.Revisions = kept, links
+	return n
+}
+
 func currentReviews(policy *dream.Policy, notes []dream.Note, rows []storedPage) (*reviews, error) {
 	r := &reviews{retired: map[string]bool{}, eligible: map[string]time.Time{}, groups: map[string][]dream.Note{}, done: map[string]bool{}, summaries: map[string]bool{}, withheld: map[string]bool{}}
+	r.policy = policy
+	r.localReasons = make(map[string]int)
 	for _, n := range notes {
-		if policy.Allows(n) {
-			r.eligible[n.ID] = n.Updated
-			r.groups[n.Project] = append(r.groups[n.Project], n)
+		decision := policy.Classify(n)
+		if !decision.Allowed() {
+			r.localReasons[string(decision)]++
+			continue
 		}
+		if decision == dream.ByRevision {
+			r.approved++
+		}
+		r.eligible[n.ID] = n.Updated
+		r.groups[n.Project] = append(r.groups[n.Project], n)
 	}
 	// Determine all withdrawals first, independent of publication order.
 	var current []dream.Page
@@ -64,10 +109,17 @@ func currentReviews(policy *dream.Policy, notes []dream.Note, rows []storedPage)
 		}
 		current = append(current, p)
 	}
+	ids := map[string]bool{}
+	if policy != nil {
+		for _, id := range policy.WithholdFindings {
+			ids[id] = true
+		}
+	}
 	for _, p := range current {
 		if r.excludes(p) {
 			continue
 		}
+		n := withholdFindings(&p, ids)
 		// A newer filing closes the old overview window. Its supported
 		// retractions remain in effect while their evidence remains valid.
 		for _, v := range p.Revisions {
@@ -76,6 +128,7 @@ func currentReviews(policy *dream.Policy, notes []dream.Note, rows []storedPage)
 			}
 		}
 		if !p.Overview || r.summaries[p.ID] {
+			r.withheldFindings += n
 			r.valid = append(r.valid, p)
 		}
 	}

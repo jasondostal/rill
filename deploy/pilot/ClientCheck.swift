@@ -15,7 +15,10 @@ import Foundation
         precondition(raw.canEdit && raw.summary == nil)
         let existing = try JSONDecoder().decode(Memory.self, from: Data(
             #"{"id":"memory:a","summary":"Historical","details":"Detail","kind":"fact"}"#.utf8))
-        precondition(existing.text == "Historical" && !existing.canEdit)
+        precondition(existing.text == "Historical" && !existing.canEdit && existing.outcome == nil)
+        let resolved = try JSONDecoder().decode(Memory.self, from: Data(
+            #"{"id":"memory:b","memory":"Pick a name.","kind":"note","outcome":"Tern"}"#.utf8))
+        precondition(resolved.text == "Pick a name." && resolved.outcome == "Tern")
         let review = try JSONDecoder().decode(MemoriesResponse.self, from: Data(
             #"{"findings":[{"kind":"conflict","text":"Two quantities disagree.","scope":"order","sources":["memory:a"],"contrary":["memory:b"]}]}"#.utf8))
         precondition(review.findings?.first?.citations.map(\.label) == ["Source", "Contrary"])

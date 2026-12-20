@@ -1,6 +1,7 @@
 <script>
   import { api } from '#lib/api.js';
   import { count, date } from '#lib/explore/shared.js';
+  import { coverageLabel } from '#lib/explore/dreams.js';
 
   let { refresh } = $props();
   let status = $state.raw(null);
@@ -42,7 +43,7 @@
   {:else}
     <strong class:warn={status.state === 'blocked'}>Background review · {status.state}</strong>
     {#if status.daily_cents}
-      <span>All projects · {status.reviewed} reviewed · {status.pending} pending · {status.local_only} local only</span>
+      <span>All projects · {coverageLabel(status)} · {status.pending} queued · {status.local_only} local only</span>
     {/if}
     {#if status.conflicts}
       <a class="warn" href="/dreams?facet=conflicts">{count(status.conflicts,'unresolved conflict')}</a>

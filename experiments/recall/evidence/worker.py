@@ -1,7 +1,8 @@
 """Private child of the experimental Go server. All transport is over pipes.
 
 The server chooses the visible rows. Only one-based positions inside that
-view go back to Go. No provider calls, file names from queries or record IDs.
+view or scores for supplied passages go back to Go. No provider calls, file
+names from queries or record IDs.
 """
 
 import argparse
@@ -37,6 +38,20 @@ class Worker:
     def handle(self, req):
         mode, view = req["mode"], req["view"]
         reply = {"seq": req["seq"], "view": view, "hits": []}
+        if mode == "compare":
+            # An ephemeral batch of already eligible text. Never retain
+            # the query or turn the interpretations into indexed originals.
+            passages, query = req["passages"], req["query"]
+            if (
+                not isinstance(query, str)
+                or not 1 <= len(query.strip()) <= 2000
+                or not isinstance(passages, list)
+                or not 1 <= len(passages) <= 8
+                or not all(isinstance(p, str) and 1 <= len(p) <= 4096 for p in passages)
+            ):
+                raise ValueError("invalid comparison")
+            reply["scores"] = [float(s) for s in self.model.rerank(query, passages)]
+            return reply
         if mode == "prepare":
             # Cache by text only. This must never append to an index or
             # confer a position in any project or historical search view.

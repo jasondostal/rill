@@ -19,6 +19,10 @@ struct MemoryRowView: View {
 				Text(memory.text)
 					.font(.system(size: 13)).foregroundColor(t.text)
 					.lineLimit(2).fixedSize(horizontal: false, vertical: true)
+				if let outcome = memory.outcome, !outcome.isEmpty {
+					Text("Outcome · \(outcome)")
+						.font(.system(size: 12)).foregroundColor(t.textDim).lineLimit(2)
+				}
 				HStack(spacing: 5) {
 					if memory.pinned == true { Image(systemName: "star.fill").font(.system(size: 8)).foregroundColor(t.accent) }
 					Mono(metaLine, size: 10.5, color: t.textFaint)

@@ -13,7 +13,7 @@
   import { prefs } from '#lib/prefs.js';
   import { memoryHref } from '#lib/memory.js';
   import { selection, choose } from '#lib/explore/location.js';
-  import { activity, facets, entryNames, isChange } from '#lib/explore/dreams.js';
+  import { activity, facets, entryNames, isChange, localReason } from '#lib/explore/dreams.js';
   import { count, date, label, shortID, evidence, inScope, normalize } from '#lib/explore/shared.js';
   import PageHeader from '#lib/PageHeader.svelte';
   import DenseToggle from '#lib/DenseToggle.svelte';
@@ -26,7 +26,7 @@
   let saving = $state(false), failure = $state(''), message = $state('');
   let projects = $state.raw(prefs.projects), dense = $state(prefs.dense);
   let query = $state(''), limit = $state(50), sort = $state('published');
-  let coverage = $state('');
+  let coverage = $state(''), reason = $state('');
   const coverageText = {
     reviewed: 'Automatic review covered this revision. Only findings still in use appear here.',
     pending: 'This revision is eligible and awaiting automatic review.',
@@ -71,6 +71,7 @@
     unavailable = b.status==='rejected';
     entries = a.value?.entries || [];
     coverage = a.value?.coverage || '';
+    reason = a.value?.local_reason || '';
     status = b.value || null;
     busy = false;
   }
@@ -198,7 +199,9 @@
         <a href={'/graph?' + new URLSearchParams({source})}>Related graph</a>
         <span>Cited by {count(visible.items.length,'finding')} · Used in {count(visible.reviews.length,'review')}</span>
         <button onclick={clear}>All memories <X size={14}/></button>
-        {#if coverageText[coverage]}<p>{coverageText[coverage]}</p>{/if}
+        {#if coverageText[coverage]}
+          <p>{coverageText[coverage]}{#if coverage==='local' && reason} {localReason(reason)}.{/if}</p>
+        {/if}
       </div>
     {/if}
     <div class="toolbar">

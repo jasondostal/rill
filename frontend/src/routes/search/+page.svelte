@@ -149,6 +149,7 @@
               <a href={memoryHref(m.id)}>
                 <span class="kind kind-{m.kind}">{m.kind}</span>
                 <span class="summary">{m.memory ?? m.summary}</span>
+                {#if m.outcome}<span class="summary"><strong>Outcome</strong> {m.outcome}</span>{/if}
                 <span class="meta">
                   {#if m.historical}<span>Historical</span>{/if}
                   {#if m.project}<span class="project">{m.project}</span>{/if}

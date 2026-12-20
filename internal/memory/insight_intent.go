@@ -26,18 +26,19 @@ func explicitNames(query string) []string {
 	return out
 }
 
-func (v insight) coversNames(names []string, originals map[string]string) bool {
-	if len(names) == 0 {
-		return true
-	}
-	text := " " + entityPhrase(v.Project+" "+v.Text+" "+v.Scope+" "+v.Relation.Subject+" "+v.Relation.Object) + " "
+func (v insight) coversNames(index insightIndex, names []string, originals map[string]string) bool {
 	for _, name := range names {
-		if strings.Contains(text, name) {
+		if strings.Contains(index.description, name) {
 			continue
 		}
-		if !slices.ContainsFunc(v.Quotes, func(q dream.Quote) bool {
-			return strings.Contains(" "+entityPhrase(q.Text)+" ", name) || strings.Contains(originals[q.ID], name)
-		}) {
+		found := false
+		for i, q := range v.Quotes {
+			if strings.Contains(index.excerpts[i], name) || strings.Contains(originals[q.ID], name) {
+				found = true
+				break
+			}
+		}
+		if !found {
 			return false
 		}
 	}
@@ -111,7 +112,8 @@ var (
 // Never transfer a decision between named projects or versions based
 // solely on words like "ship" or "release". Allow originals that name
 // both versions, including comparisons and explicit renames.
-func requiredSubjects(query string, rows []insight) []string {
+func (view *insightView) requiredSubjects(query string) []string {
+	rows := view.rows
 	names := append(explicitNames(query), destinations(query)...)
 	for _, match := range decimalVersion.FindAllStringSubmatch(query, -1) {
 		names = append(names, " "+entityPhrase(match[1])+" ")
@@ -133,16 +135,16 @@ func requiredSubjects(query string, rows []insight) []string {
 		// even when the project was still filed under its working title.
 		matches := 0
 		subject, project := false, false
-		for _, r := range rows {
+		for i, r := range rows {
 			if strings.EqualFold(r.Project, word) {
 				project = true
 				break
 			}
-			primary := entityPhrase(r.Relation.Subject)
+			primary := view.index[i].names[0]
 			if primary == key || strings.HasPrefix(primary, key+" ") {
 				subject = true
 			}
-			if strings.Contains(" "+entityPhrase(r.Text)+" ", " "+key+" ") {
+			if strings.Contains(view.index[i].text, " "+key+" ") {
 				matches++
 			}
 		}

@@ -127,9 +127,16 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		fmt.Fprintf(&b, "Working with %s.\n", truncateForOrient(owners[0], 100))
 	}
 	b.WriteByte('\n')
-	evidence = sessionProfile(&b, evidence)
+	evidence, introduced := sessionProfile(&b, evidence)
 	writeSessionRules(&b, rules, evidence)
-	auto, autoErr := s.insights(ctx, q.Project, task != nil)
+	// A published introduction already answers a bare startup request.
+	// Avoid appending unrelated personal facts from the expanded archive.
+	// Tasks, project handoffs and direct recall still use the full view.
+	var auto *insightView
+	var autoErr error
+	if !introduced || q.Project != "" || task != nil {
+		auto, autoErr = s.insights(ctx, q.Project, task != nil)
+	}
 	var chosen []insight
 	var taskText string
 	var anchors []MemoryHit
@@ -144,13 +151,14 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 		// An ordinary miss can still have a reviewed answer. Do not let
 		// a shared project name bring an explicitly rejected topic back.
 		if !result.topicOnly {
-			chosen = relevantInsights(q.Task, auto, result.hits, 3)
+			chosen = auto.relevant(q.Task, result.hits, 3)
+			chosen = s.compareEvidence(ctx, q.Task, chosen, result.hits)
 			if repeatsFirstOriginal(chosen, result.hits) {
 				chosen = nil
 			}
 		}
-	} else {
-		chosen = startInsights(auto, q.Project, at)
+	} else if auto != nil {
+		chosen = startInsights(auto.rows, q.Project, at)
 	}
 	evidence.render(&b)
 	if autoErr != nil {
@@ -179,8 +187,10 @@ func (s *Store) brief(ctx context.Context, q OrientQuery) (*OrientResult, error)
 			recent = recent[1:]
 		}
 	}
-	if task != nil {
-		writeNewerMatches(&b, chosen, anchors, at)
+	if task != nil && len(chosen) > 0 {
+		// Only an update to the lead can preempt it. Secondary updates
+		// appear next to the interpretation they qualify.
+		writeNewerMatches(&b, chosen[:1], anchors, at)
 	}
 	b.WriteString(interpretations.String())
 	if task != nil && len(chosen) > 0 {
@@ -275,10 +285,10 @@ func writeSessionRules(b *strings.Builder, rules []ruleRow, e publishedEvidence)
 // A selected profile is the introduction, not another dated activity.
 // Keep its proof accessible by run ID while omitting repeated metadata.
 // A change, exception or conflict still uses the full comparison format.
-func sessionProfile(b *strings.Builder, e publishedEvidence) publishedEvidence {
+func sessionProfile(b *strings.Builder, e publishedEvidence) (publishedEvidence, bool) {
 	run := e.runs[""]
 	if run == nil || !strings.HasSuffix(run.PromptVersion, "-selected") {
-		return e
+		return e, false
 	}
 	var profile []string
 	var remainder []RecallFinding
@@ -296,7 +306,7 @@ func sessionProfile(b *strings.Builder, e publishedEvidence) publishedEvidence {
 		fmt.Fprintf(b, "Reviewed profile (%s).\n\n", run.ID)
 		e.findings = remainder
 	}
-	return e
+	return e, len(profile) > 0
 }
 
 // Include one recent decision or preference when a stream of status posts
@@ -375,18 +385,19 @@ func writeNewerMatches(b *strings.Builder, chosen []insight, hits []MemoryHit, a
 
 // For an explicit task, the first original is already on the page.
 // A lone report of that note earns a separate lead if it more than halves
-// the reading. Keep independent evidence, scope limits and changes.
+// the reading and answers the question comparably well. Keep independent
+// evidence, scope limits and changes.
 // Explicit recall still returns the interpretation and its citations.
 func repeatsFirstOriginal(chosen []insight, hits []MemoryHit) bool {
 	if len(chosen) != 1 || len(hits) == 0 {
 		return false
 	}
 	r := chosen[0]
-	if r.Kind != "report" || r.Historical || r.hasComparison() ||
-		r.PossibleUpdate != "" || len(r.NewerEvidence) > 0 ||
+	if r.Kind != "report" || r.Historical && !r.preferOriginal || r.hasComparison() ||
+		r.PossibleUpdate != "" || len(r.NewerEvidence) > 0 && !r.preferOriginal ||
 		r.Section == "constraint" || r.Section == "open" || boundaryLanguage.MatchString(r.Text) ||
 		len(r.Sources) != 1 || r.Sources[0] != hits[0].ID {
 		return false
 	}
-	return 2*utf8.RuneCountInString(r.Text) >= utf8.RuneCountInString(sourceBody(hits[0]))
+	return r.preferOriginal || 2*utf8.RuneCountInString(r.Text) >= utf8.RuneCountInString(sourceBody(hits[0]))
 }

@@ -63,7 +63,7 @@ func keywordTerms(query string) []string {
 func keywordSQL(terms []string, k int, where string) string {
 	var matches, scores []string
 	for _, term := range terms {
-		for _, field := range []string{"summary", "details", "body"} {
+		for _, field := range []string{"summary", "details", "body", "outcome"} {
 			ref := len(matches) + 1
 			matches = append(matches, fmt.Sprintf("%s @%d@ %s", field, ref, EscapeStr(term)))
 			scores = append(scores, fmt.Sprintf("search::score(%d)", ref))
@@ -101,10 +101,10 @@ func (s *Store) recallWords(ctx context.Context, q RecallQuery) (*RecallResult, 
 	if q.Strategy == "literal" {
 		channel = "literal"
 		// Case-insensitive substring scan, including punctuation, across
-		// current free-form bodies and the two older text fields.
+		// current free-form bodies, older structured text and resolutions.
 		needle := "string::lowercase(" + EscapeStr(q.Query) + ")"
 		var fields []string
-		for _, field := range []string{"body", "summary", "details"} {
+		for _, field := range []string{"body", "summary", "details", "outcome"} {
 			fields = append(fields, "string::contains(string::lowercase("+field+` ?? ""), `+needle+")")
 		}
 		stmt := fmt.Sprintf("SELECT "+recallFields+" FROM memory WHERE %s AND (%s) ORDER BY created_at DESC, id DESC LIMIT %d;",

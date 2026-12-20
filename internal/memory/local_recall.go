@@ -48,6 +48,7 @@ type localJob struct {
 }
 
 type localResult struct {
+	scores       []float64 // transient comparison of eligible passages
 	weak         bool
 	topicOnly    bool
 	hits         []MemoryHit
@@ -112,11 +113,16 @@ func (l *localRanker) rank(ctx context.Context, where, mode, query string, scope
 	if mode == "recall" {
 		work, total = 4*time.Second, 6*time.Second
 	}
+	return l.submit(ctx, where, localMessage{Mode: mode, Query: query, Scoped: scoped, K: min(k, 12)}, work, total)
+}
+
+func (l *localRanker) submit(ctx context.Context, where string, msg localMessage, work, total time.Duration) localResult {
+	failure := localResult{err: errWorker}
 	limited, cancel := context.WithTimeout(ctx, total)
 	defer cancel()
 	job := localJob{
 		ctx: limited, where: where, out: make(chan localResult, 1),
-		msg: localMessage{Mode: mode, Query: query, Scoped: scoped, K: min(k, 12)},
+		msg: msg,
 	}
 	select {
 	case <-limited.Done():
@@ -138,10 +144,17 @@ func (l *localRanker) rank(ctx context.Context, where, mode, query string, scope
 }
 
 func sourceBody(h MemoryHit) string {
-	if h.Memory != "" {
-		return h.Memory
+	text := h.Memory
+	if text == "" {
+		text = strings.TrimSpace(h.Summary + "\n\n" + h.Details)
 	}
-	return strings.TrimSpace(h.Summary + "\n\n" + h.Details)
+	// The latest outcome can reverse the original request. Keep it in
+	// front even in clipped previews. ReviewNote passes the two fields
+	// separately, so display labels never become citable source text.
+	if h.Outcome != "" {
+		return "[Outcome] " + h.Outcome + "\n\n[Original] " + text
+	}
+	return text
 }
 
 type localRevision struct {
@@ -171,7 +184,7 @@ func (s *Store) localView(root context.Context, p *rankProcess, job localJob) ([
 		}
 	}
 	var rows []MemoryHit
-	stmt := "SELECT id,body AS memory,summary,details,project,created_at,updated_at" + from
+	stmt := "SELECT id,body AS memory,summary,details,outcome,project,created_at,updated_at" + from
 	if err := s.db.First(job.ctx, stmt, &rows); err != nil {
 		return nil, errWorker
 	}
@@ -214,6 +227,15 @@ func (s *Store) localSearch(root context.Context, p *rankProcess, job localJob) 
 	failure := localResult{err: errWorker}
 	if job.ctx.Err() != nil || time.Now().Before(p.retry) {
 		return failure
+	}
+	if job.msg.Mode == "compare" {
+		// This request already contains only text selected by the scoped
+		// read. It must neither load a view nor consume any cached rows.
+		job.msg.View = p.view
+		limited, cancel := context.WithTimeout(root, 2*time.Second)
+		defer cancel()
+		reply, err := p.exchange(limited, job.msg, 0)
+		return localResult{scores: reply.Scores, err: err}
 	}
 	if job.msg.Mode == "orient" {
 		job.msg.Slot = allTasks

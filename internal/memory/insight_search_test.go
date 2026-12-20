@@ -2,6 +2,7 @@ package memory
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +75,64 @@ func TestProjectCannotStandInForNamedTarget(t *testing.T) {
 	}
 }
 
+func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int) []insight {
+	return (&insightView{rows: rows}).relevant(query, hits, limit)
+}
+
+func TestCurrentQuestionPrefersReplacementOfOldProcedure(t *testing.T) {
+	at := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	makeRow := func(id, kind, body string, date time.Time) insight {
+		return convertFact(dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: id, Revision: date}}}, dream.Fact{
+			Scope: "Gallery tickets", Subject: "Gallery tickets", Predicate: "require", Object: "manual stamping",
+			Kind: kind, Category: "decision", Text: body, Quotes: []dream.Quote{{ID: id, Role: "support", Text: body}},
+		})
+	}
+	old := makeRow("old", "report", "Gallery tickets require manual stamping at the gate.", at)
+	old.Historical = true
+	revised := makeRow("new", "change", "Gallery tickets no longer require manual stamping.", at.Add(time.Hour))
+	hits := []MemoryHit{{ID: "old", Memory: old.Text}, {ID: "new", Memory: revised.Text}}
+	get := func(q string) string {
+		f := relevantInsights(q, []insight{old, revised}, hits, 1)
+		if len(f) != 1 {
+			t.Fatalf("no answer for %q", q)
+		}
+		return f[0].Text
+	}
+	if got := get("Do gallery tickets still require manual stamping at the gate?"); got != revised.Text {
+		t.Fatal(got)
+	}
+	if got := get("Did gallery tickets originally require manual stamping at the gate?"); got != old.Text {
+		t.Fatal(got)
+	}
+}
+
+func TestConcurrentQueriesShareOnlyTheReviewIndex(t *testing.T) {
+	entry := func(title string) insight {
+		return convertFact(dream.Page{Project: "gallery"}, dream.Fact{
+			Subject: title, Predicate: "will ship on", Object: "TrialFlight",
+			Scope: "Gallery flight plan", Text: title + " will ship on TrialFlight.",
+			Quotes: []dream.Quote{{ID: title, Role: "support", Text: title + " will ship on TrialFlight."}},
+		})
+	}
+	view := &insightView{rows: []insight{entry("Green Apple"), entry("Garden Song")}}
+	var wg sync.WaitGroup
+	for i := range 24 {
+		wg.Go(func() {
+			title := view.rows[i%2].Relation.Subject
+			got := view.relevant("Will "+title+" ship on TrialFlight?", nil, 1)
+			if len(got) != 1 || got[0].Relation.Subject != title {
+				t.Error("incorrect result sharing an index")
+				return
+			}
+			got[0].PossibleUpdate = "only this request"
+		})
+	}
+	wg.Wait()
+	if len(view.index) != 2 || view.df["trialflight"] != 2 || view.rows[0].PossibleUpdate != "" || view.rows[1].PossibleUpdate != "" {
+		t.Fatal("query state leaked into cached review index")
+	}
+}
+
 func TestChoiceQuestionPrefersDecisionStatus(t *testing.T) {
 	page := dream.Page{Project: "gallery"}
 	idea := convertFact(page, dream.Fact{Scope: "Gallery swipe choices", Category: "preference", Subject: "Alex", Predicate: "likes", Object: "swipe actions", Text: "Alex likes to learn about Gallery swipe actions.", Quotes: []dream.Quote{{ID: "m", Role: "support", Text: "Alex likes to learn about Gallery swipe actions."}}})
@@ -101,7 +160,7 @@ func TestSharedNameOrIncidentalWordingIsNotAnAnswer(t *testing.T) {
 func TestCompareOnlyLaterEvidenceAboutThisDecision(t *testing.T) {
 	at := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
 	claim := convertFact(dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "original", Revision: at}}}, dream.Fact{Scope: "Summer guide", Subject: "Gallery", Object: "print order", Text: "Gallery approved the summer guide.", Quotes: []dream.Quote{{ID: "original", Role: "support"}}})
-	claim.reviewed = map[string]bool{"already-read": true}
+	claim.inputs = append(claim.inputs, dream.Ref{ID: "already-read", Revision: at.Add(time.Hour)})
 	newer := at.Add(time.Hour).Format(time.RFC3339)
 	old := at.Add(-time.Hour).Format(time.RFC3339)
 	future := now().Add(time.Hour)
@@ -121,6 +180,23 @@ func TestCompareOnlyLaterEvidenceAboutThisDecision(t *testing.T) {
 		if (current.PossibleUpdate != "") != tc.want {
 			t.Errorf("incorrect warning on %s", tc.hit.ID)
 		}
+	}
+}
+
+func TestSeparateReceiptDoesNotSilenceALaterCorrection(t *testing.T) {
+	at := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	earlier := dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "original", Revision: at}}, Facts: []dream.Fact{{
+		Scope: "Summer guide", Subject: "Gallery", Object: "print order", Text: "Gallery approved the summer guide.",
+		Quotes: []dream.Quote{{ID: "original", Role: "support"}},
+	}}}
+	later := dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "later", Revision: at.Add(time.Hour)}}}
+	view := reviews{valid: []dream.Page{earlier, later}, done: map[string]bool{"original": true, "later": true}}
+	claim := view.resolve()[0]
+	claim.checkLater("Can I print the summer guide?", []MemoryHit{{
+		ID: "later", Project: "gallery", UpdatedAt: at.Add(time.Hour).Format(time.RFC3339), Memory: "Summer guide cancelled.",
+	}})
+	if claim.PossibleUpdate != "later" {
+		t.Fatal("separate review of a cancellation hid it from an earlier approval")
 	}
 }
 
@@ -149,6 +225,8 @@ func TestPossibleUpdateNeedsAnActionNearTheSubject(t *testing.T) {
 		"No change to the summer guide.",
 		"Summer guide settings have a Change button.",
 		"Who can change the summer guide?",
+		"Summer guide status. The winter guide was cancelled.",
+		"After printing the summer guide, we checked the lights. Correction: the lobby lights are now blue.",
 		"Summer guide plans. " + strings.Repeat("Catalog the paintings. ", 60) + "Winter exhibit cancelled.",
 	} {
 		if got := updatePassage(text, topic); got != "" {
@@ -161,6 +239,7 @@ func TestPossibleUpdateNeedsAnActionNearTheSubject(t *testing.T) {
 		"Change of plan. The summer guide will be digital.",
 		"The summer guide deadline changed.",
 		"We decided to change the summer guide.",
+		"The summer guide can be printed for guests. This supersedes the earlier limit.",
 		"The summer guide is on hold.",
 		"Correction. The summer guide has been cancelled.",
 		strings.Repeat("é", 390) + ". Summer guide status. It was cancelled.",
@@ -168,6 +247,21 @@ func TestPossibleUpdateNeedsAnActionNearTheSubject(t *testing.T) {
 		if got := updatePassage(text, topic); got == "" || !strings.Contains(text, got) {
 			t.Errorf("lost the original wording of an update: %q", got)
 		}
+	}
+}
+
+func TestCompoundRulingHasLaterEvidenceBeforeTheNextReview(t *testing.T) {
+	earlier := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	entry := convertFact(dream.Page{Project: "gallery", Inputs: []dream.Ref{{ID: "old", Revision: earlier}}}, dream.Fact{
+		Scope: "gallery improvements", Subject: "Alex", Predicate: "approved", Object: "the whole exhibit",
+		Kind: "report", Category: "decision", Text: "Alex approved the whole exhibit. Mailing winter catalogs is restricted to members.",
+		Quotes: []dream.Quote{{ID: "old", Role: "support"}},
+	})
+	hit := MemoryHit{ID: "new", Project: "gallery", UpdatedAt: earlier.Add(time.Hour).Format(time.RFC3339),
+		Memory: "Alex approved mailing winter catalogs to all visitors. This supersedes the previous members-only restriction."}
+	entry.checkLater("Can we mail the winter catalogs?", []MemoryHit{hit})
+	if entry.PossibleUpdate != "new" {
+		t.Fatal("missed the changed clause while waiting for review")
 	}
 }
 

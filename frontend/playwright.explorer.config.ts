@@ -6,7 +6,7 @@ import base from './playwright.config';
 const baseURL = 'http://127.0.0.1:5273';
 export default defineConfig({
   ...base,
-  testMatch: 'explorer.spec.ts',
+  testMatch: ['explorer.spec.ts', 'coverage.spec.ts'],
   webServer: {
     command: 'npm run preview -- --host 127.0.0.1 --port 5273 --strictPort',
     url: baseURL

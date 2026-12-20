@@ -1,6 +1,29 @@
 import { inScope, normalize, matchesSource, evidence } from './shared.js';
 import { recordKey } from '#lib/memory.js';
 
+const reasons = new Map(Object.entries({
+  before_cutoff: 'Predates automatic review and lacks individual approval',
+  structured: 'Structured memory or outcome needs individual approval',
+  edited: 'Edited revision needs individual approval',
+  sender: 'Capture source is unknown or unapproved',
+  project: 'No automatic review rule for this project',
+  wording: 'Text falls outside the approved topics',
+  hold: 'Flagged for individual review',
+  excluded: 'Matched an exclusion or sensitive content check',
+  invalid: 'Invalid or unsupported input',
+  redacted: 'No text remains after removing private values',
+  size: 'Exceeds the review size limit',
+  disabled: 'Automatic review is unavailable'
+}));
+
+export function localReason(code) {
+  return reasons.get(code) || 'Outside the review policy';
+}
+
+export function coverageLabel(status) {
+  return status.reviewed.toLocaleString() + ' of ' + status.current_sources.toLocaleString() + ' reviewed';
+}
+
 export const entryNames = { review: 'Review', handoff: 'Handoff', briefing: 'Curated briefing' };
 export const salience = {
   standing: 'Expected to matter across sessions',

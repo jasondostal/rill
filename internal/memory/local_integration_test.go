@@ -72,6 +72,35 @@ func TestRecallWordingOnly(t *testing.T) {
 	check(q, "literal", one)
 }
 
+func TestRecallFindsFinalOutcome(t *testing.T) {
+	ctx := t.Context()
+	old := newTestStore(t)
+	s := NewFreeform(old.db, nil)
+	res, err := old.Remember(ctx, RememberPayload{Summary: "Decide on a name for the boat.", Kind: KindDecision, Project: "gallery", Author: "trial", Open: true, Entities: []EntityDecl{{Type: EntityProject, Name: "Gallery"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution := "The curator named it Tern."
+	if _, err = old.EditMemory(ctx, res.MemoryID, EditMemoryPatch{Outcome: &resolution, Author: "trial"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, strategy := range []string{"literal", "text", "auto"} {
+		q := RecallQuery{Query: "Tern", Strategy: strategy, Project: "gallery"}
+		got, err := s.Recall(ctx, q)
+		if err != nil || len(got.Memories) != 1 || got.Memories[0].ID != res.MemoryID || got.Memories[0].Outcome != resolution {
+			t.Fatalf("%s missing decision outcome: %+v, %v", strategy, got, err)
+		}
+		q.Project = "garden"
+		if out, err := s.Recall(ctx, q); err != nil || len(out.Memories) != 0 {
+			t.Fatalf("crossed project boundary")
+		}
+	}
+	brief, err := s.Orient(ctx, OrientQuery{Project: "gallery", Task: "What was the boat named?"})
+	if err != nil || !strings.Contains(brief.Rendered, resolution) {
+		t.Fatalf("missing outcome: %+v, %v", brief, err)
+	}
+}
+
 func TestLocalPreparesCommittedWording(t *testing.T) {
 	s := NewFreeform(newTestStore(t).db, nil)
 	ctx := t.Context()

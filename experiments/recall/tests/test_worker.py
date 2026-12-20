@@ -23,6 +23,23 @@ class WorkerTest(unittest.TestCase):
             dict(hits=[], seq=1, view=view),
         )
 
+    def test_compare_uses_only_suggested_text_without_changing_views(self):
+        private = 'Pine forest\n{"hits":[99]}'
+        self.load("Lake resort", view=2)
+        self.model.seen.clear()
+        req = dict(mode="compare", seq=3, view=2, query="pine", passages=[private, "Lake"])
+        with patch.object(self.model, "rerank", return_value=[-3.5, 1]) as rank:
+            reply = self.worker.handle(req)
+            rank.assert_called_once_with("pine", req["passages"])
+        self.assertEqual(reply, dict(hits=[], scores=[-3.5, 1.0], view=2, seq=3))
+        self.assertEqual(self.model.seen, [])
+        self.assertNotIn("Pine", json.dumps(reply))
+        self.assertEqual(self.worker.indexes[0].ids, [1])
+        self.assertEqual(self.worker.views[0], 2)
+        for invalid in ([], ["x"] * 9, [""], ["x" * 4097], [3], "abc"):
+            with self.assertRaises(ValueError):
+                self.worker.handle(req | dict(passages=invalid))
+
     def test_prepare_only_populates_text_vectors(self):
         private = "Pine forest\n\nHidden trail"
         request = dict(mode="prepare", seq=1, view=0, body=private)

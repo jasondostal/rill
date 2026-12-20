@@ -35,6 +35,10 @@ func insightTerms(text string) map[string]bool {
 			w = "compile"
 		case "applied", "applying", "applies":
 			w = "apply"
+		case "automatically":
+			w = "automatic"
+		case "authorizes", "authorized", "authorization":
+			w = "authorize"
 		case "approval", "approved", "approves":
 			w = "approve"
 		}
@@ -51,6 +55,9 @@ func insightTerms(text string) map[string]bool {
 
 type insightIndex struct {
 	focus, content, quote map[string]bool
+	names                 [3]string
+	text, description     string
+	excerpts              []string
 }
 
 func indexInsight(v insight) insightIndex {
@@ -60,7 +67,9 @@ func indexInsight(v insight) insightIndex {
 	// Information omitted by a summary can complete a match. Never let
 	// broad context replace the topic of the interpretation itself.
 	quote := map[string]bool{}
-	for _, ref := range v.Quotes {
+	excerpts := make([]string, len(v.Quotes))
+	for i, ref := range v.Quotes {
+		excerpts[i] = " " + entityPhrase(ref.Text) + " "
 		for word := range insightTerms(ref.Text) {
 			quote[word] = true
 		}
@@ -68,16 +77,22 @@ func indexInsight(v insight) insightIndex {
 	for k := range focus {
 		content[k] = true
 	}
-	return insightIndex{focus, content, quote}
+	return insightIndex{
+		focus: focus, content: content, quote: quote,
+		names:       [3]string{entityPhrase(name.Subject), entityPhrase(name.Object), entityPhrase(v.Scope)},
+		text:        " " + entityPhrase(v.Text) + " ",
+		description: " " + entityPhrase(v.Project+" "+v.Text+" "+v.Scope+" "+name.Subject+" "+name.Object) + " ",
+		excerpts:    excerpts,
+	}
 }
 
 // An independent source match is a tiebreaker. Shared project or owner
 // names carry little information inside that project. Give more weight
 // to the specific subject and object than to incidental words in prose.
 func (v insight) relevance(phrase string, terms []string, primary map[string]bool, index insightIndex, df map[string]int, size int) float64 {
-	names := []string{v.Relation.Subject, v.Relation.Object, v.Scope}
+	names := index.names
 	for _, n := range names {
-		if len(phrase) > 2 && entityPhrase(n) == phrase {
+		if len(phrase) > 2 && n == phrase {
 			return 100
 		}
 	}
@@ -115,7 +130,7 @@ func (v insight) relevance(phrase string, terms []string, primary map[string]boo
 	// A passage can support several unrelated claims. For a detailed
 	// question, require a second term in the claim or its relation.
 	// Leave the full original available even if no claim qualifies.
-	if !strong || len(terms) >= 4 && topics < 2 {
+	if !strong || topics < 2 && (len(terms) >= 4 || len(primary) == 0 && len(terms) > 1) {
 		return 0
 	}
 	if topics == 1 && clues > 1 && named > 0 && len(terms) <= 3 {
@@ -126,8 +141,7 @@ func (v insight) relevance(phrase string, terms []string, primary map[string]boo
 			return 0
 		}
 		if clues == 1 && len(terms) > 1 {
-			for _, name := range names {
-				val := entityPhrase(name)
+			for _, val := range names {
 				if len(val) >= 4 && strings.Contains(" "+phrase+" ", " "+val+" ") {
 					return score
 				}
@@ -269,11 +283,13 @@ func (v insight) conditionMatch(words, primary map[string]bool) int {
 	return best
 }
 
-func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int) []insight {
-	if len(rows) == 0 || limit <= 0 {
+func (view *insightView) relevant(query string, hits []MemoryHit, limit int) []insight {
+	if view == nil || len(view.rows) == 0 || limit <= 0 {
 		return nil
 	}
-	names := requiredSubjects(query, rows)
+	view.prepareSearch()
+	rows, index, df := view.rows, view.index, view.df
+	names := view.requiredSubjects(query)
 	collaboration := asksAboutWork(query)
 	leading := hits[:min(len(hits), taskPrimary)]
 	primary := map[string]bool{}
@@ -290,14 +306,6 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	phrase := entityPhrase(query)
 	details := directDetails(phrase, names, leading)
 	titles := titlesInEvidence(phrase, leading)
-	df := map[string]int{}
-	index := make([]insightIndex, len(rows))
-	for i, r := range rows {
-		index[i] = indexInsight(r)
-		for term := range index[i].content {
-			df[term]++
-		}
-	}
 	type candidate struct {
 		i        int
 		score    float64
@@ -306,13 +314,20 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	var ranked []candidate
 	var latest time.Time
 	for i, r := range rows {
-		if !r.coversNames(names, originals) || index[i].missesDetail(details) || !r.coversTitles(titles, leading) {
+		if !r.coversNames(index[i], names, originals) || index[i].missesDetail(details) || !r.coversTitles(titles, leading) {
 			continue
 		}
 		if collaboration && r.Section != "collaboration" && r.Section != "preference" {
 			continue
 		}
 		score := r.relevance(phrase, ordered, primary, index[i], df, len(rows))
+		// The title in a question can appear deep in the original for a
+		// different finding. Prefer a finding about that title directly.
+		if score > 0 && slices.ContainsFunc(names, func(name string) bool {
+			return strings.Contains(strings.TrimSpace(name), " ") && strings.Contains(index[i].description, name)
+		}) {
+			score *= 1.5
+		}
 		if score == 0 && permissionQuestion.MatchString(query) && !pastQuestion.MatchString(query) && len(names) > 0 && explicitAuthority.MatchString(r.Text) {
 			// A short authorization can use a provider's name or the
 			// word "allowed" while the question describes the operation.
@@ -427,9 +442,30 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	if disputed {
 		minimum = .48
 	}
+	if len(ranked) == 0 {
+		return nil
+	}
+	cutoff := ranked[0].score * minimum
+	// A question about current behavior often uses the exact words of
+	// the old workaround. Prefer a later change from the same project if
+	// both would make the cut. Do not widen the set of possible answers.
+	if current && !disputed && len(ranked) > 1 && rows[ranked[0].i].Historical {
+		old := rows[ranked[0].i]
+		for j, c := range ranked[1:] {
+			v := rows[c.i]
+			if c.score < cutoff {
+				break
+			}
+			if !v.Historical && v.Project == old.Project && v.EvidenceThrough.After(old.EvidenceThrough) &&
+				(v.Kind == "correction" || v.Kind == "change") {
+				ranked[0], ranked[j+1] = c, ranked[0]
+				break
+			}
+		}
+	}
 	var out []insight
 	for _, c := range ranked {
-		if len(out) >= limit || c.score < ranked[0].score*minimum {
+		if len(out) >= limit || c.score < cutoff {
 			break
 		}
 		item := rows[c.i]
@@ -447,9 +483,11 @@ func relevantInsights(query string, rows []insight, hits []MemoryHit, limit int)
 	return out
 }
 
-var changeLanguage = regexp.MustCompile(`(?i)\b(?:withdrawn?|withdrew|lifted|approved|went live|shipped|rescinded|released|revok(?:e|ed)|cancel(?:led|ed)?|correction|corrected|mistaken|replac(?:e|ed)|instead|changed|change of plans?|(?:please|agreed to|decided to) change|moved|supersed(?:e|ed)|no longer|do not|don't|hold off|on hold|from now on|actually|now)\b`)
+var changeLanguage = regexp.MustCompile(`(?i)\b(?:withdrawn?|withdrew|lifted|approved|went live|shipped|rescinded|released|revok(?:e|ed)|cancel(?:led|ed)?|correction|corrected|mistaken|replac(?:e|ed)|instead|changed|change of plans?|(?:please|agreed to|decided to) change|moved|supersed(?:e[sd]?|ing)|no longer|do not|don't|hold off|on hold|hold remains|from now on|actually|now)\b`)
 
-var explicitCorrection = regexp.MustCompile(`(?i)\b(?:correction|corrected|mistaken|supersed(?:e|ed))\b`)
+var explicitCorrection = regexp.MustCompile(`(?i)\b(?:correction|corrected|mistaken|supersed(?:e[sd]?|ing))\b`)
+
+var reversalLanguage = regexp.MustCompile(`(?i)\b(?:lifted|cancelled|canceled|revok(?:e|ed)|rescinded|no longer|hold off|from now on|instead)\b`)
 
 // A bare mention of "change" can be a label or a report of no change.
 // Keep explicit directions such as "Change the meeting to Friday."
@@ -457,8 +495,12 @@ var changeRequest = regexp.MustCompile(`(?i)(?:^|[.!?]\s+)change\s+[^.!?]+\s+(?:
 
 // Show the same passage that triggered the warning. Scattered terms in
 // unrelated parts of a long note cannot override a cited decision.
+var updateBoundary = regexp.MustCompile(`[.!?]\s+`)
+var updateContinuation = regexp.MustCompile(`(?i)^(?:it|this|that|these|those|they|he|she|we|now|instead|so|but|however)\b`)
+var updatePreface = regexp.MustCompile(`(?i)^(?:correction|change of plans?|superseded|update|revised decision)$`)
+
 func updatePassage(body string, topic map[string]bool) string {
-	matches := func(text string) bool {
+	nearby := func(text string) bool {
 		if !changeLanguage.MatchString(text) && !changeRequest.MatchString(text) {
 			return false
 		}
@@ -470,6 +512,23 @@ func updatePassage(body string, topic map[string]bool) string {
 			}
 		}
 		return matched >= min(2, len(topic))
+	}
+	// A single passage may contain unrelated status updates. Require
+	// the action and topic in the same sentence, or an explicit follow-up.
+	matches := func(text string) bool {
+		if !nearby(text) {
+			return false
+		}
+		parts := updateBoundary.Split(text, -1)
+		for i, part := range parts {
+			if nearby(part) {
+				return true
+			}
+			if i > 0 && (updateContinuation.MatchString(part) || updatePreface.MatchString(parts[i-1])) && nearby(parts[i-1]+". "+part) {
+				return true
+			}
+		}
+		return false
 	}
 	parts := dream.SourcePassages(body)
 	for _, part := range parts {
@@ -520,9 +579,10 @@ func (r insight) otherRelease(query, body string) bool {
 	return other
 }
 
-// A later correction can be local-only or still awaiting a review. Flag
-// a direct match for comparison without giving it the status of a verified
-// conclusion. A project or owner's name alone is insufficient.
+// A later source can have its own review without ever being compared
+// with this claim. Only this page's inputs show what the reviewer saw.
+// Flag a direct match for comparison. A project or owner's name alone
+// is insufficient.
 func (r *insight) checkLater(query string, hits []MemoryHit) {
 	if r.Historical || r.EvidenceThrough.IsZero() || len(hits) == 0 {
 		return
@@ -539,7 +599,7 @@ func (r *insight) checkLater(query string, hits []MemoryHit) {
 		}
 	}
 	topic := map[string]bool{}
-	for _, field := range []map[string]bool{subject, insightTerms(r.Scope), insightTerms(r.Relation.Object)} {
+	for _, field := range []map[string]bool{subject, insightTerms(r.Scope), insightTerms(r.Relation.Object), insightTerms(r.Text)} {
 		for w := range field {
 			if terms[w] && !ignore[w] && len(w) > 2 && !isAllDigits(w) {
 				topic[w] = true
@@ -555,7 +615,7 @@ func (r *insight) checkLater(query string, hits []MemoryHit) {
 	latest := r.EvidenceThrough
 	at := now()
 	for _, h := range hits {
-		if h.Historical || h.Project != r.Project || h.Kind == "rule" || r.reviewed[h.ID] ||
+		if h.Historical || h.Project != r.Project || h.Kind == "rule" ||
 			h.ValidFrom != nil && h.ValidFrom.After(at) || h.ValidUntil != nil && !h.ValidUntil.After(at) {
 			continue
 		}
@@ -565,6 +625,29 @@ func (r *insight) checkLater(query string, hits []MemoryHit) {
 		}
 		body := sourceBody(h)
 		excerpt := updatePassage(body, topic)
+		// A correction can address one clause of a compound statement.
+		// Check the actual wording, even when its relationship only names
+		// the other clause. Require overlap with the question as well.
+		if excerpt == "" && explicitCorrection.MatchString(body) {
+			claim := insightTerms(r.Text)
+			for w := range ignore {
+				delete(claim, w)
+			}
+			if part := updatePassage(body, claim); part != "" {
+				common, asked := 0, 0
+				for w := range insightTerms(body) {
+					if claim[w] && !isAllDigits(w) && len(w) > 2 {
+						common++
+						if terms[w] {
+							asked++
+						}
+					}
+				}
+				if common >= 4 && asked >= 2 {
+					excerpt = part
+				}
+			}
+		}
 		if excerpt == "" || r.otherRelease(query, body) {
 			continue
 		}

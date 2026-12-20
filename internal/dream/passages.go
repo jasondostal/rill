@@ -42,8 +42,10 @@ func SourcePassages(text string) []string {
 func passages(n Note) map[string]string {
 	rows := map[string]string{}
 	for _, text := range []string{n.Text, n.Outcome} {
-		for _, part := range SourcePassages(text) {
-			rows[fmt.Sprintf("p%03d", len(rows)+1)] = part
+		for _, section := range disclosedParts(text) {
+			for _, part := range SourcePassages(section) {
+				rows[fmt.Sprintf("p%03d", len(rows)+1)] = part
+			}
 		}
 	}
 	return rows
