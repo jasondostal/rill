@@ -48,4 +48,4 @@ npx playwright install chromium
 npm run test:explorer
 ```
 
-These tests run the built app on loopback with synthetic API responses. The packaged-server check in `deploy/pilot/test-clients.py` also exercises the embedded app against a disposable database. Neither suite needs a model key.
+These tests run the built app on loopback with synthetic API responses. To repeat the browser checks in WebKit, install it with `npx playwright install webkit` and run `npx playwright test --config=playwright.explorer.config.ts --browser=webkit` without a Chromium executable override. The packaged-server check in `deploy/pilot/test-clients.py` also exercises the embedded app against a disposable database. Neither suite needs a model key.

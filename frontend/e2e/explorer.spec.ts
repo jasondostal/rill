@@ -358,21 +358,25 @@ test('a dense graph runs off the UI thread and wide labels fit at multiple width
 
 test('recover from an interrupted route download at the same address', async ({page})=>{
   await serveExample(page);
-  let failed=false;
+  let offline=true, interrupted=0;
   await page.route('**/*',route=>{
     const path=decodeURIComponent(new URL(route.request().url()).pathname);
     // In a SvelteKit build nodes 0 and 1 are the root layout and error
-    // boundary. Interrupt only the page chunk, then allow the next load.
-    if(!failed && (/\/_app\/immutable\/nodes\/(?![01]\.)\d+\.[^/]+\.js$/.test(path) ||
+    // boundary. WebKit can request the same chunk again during startup.
+    // Keep the interruption in place until the recovery screen appears.
+    if(offline && (/\/_app\/immutable\/nodes\/(?![01]\.)\d+\.[^/]+\.js$/.test(path) ||
         path.endsWith('/routes/dreams/+page.svelte'))){
-      failed=true;
+      interrupted++;
       return route.fulfill({status:503,body:'Test interruption'});
     }
     return route.fallback();
   });
   await page.goto('/dreams?finding=f1');
-  await button(page,'Reload view').click();
+  const reload=button(page,'Reload view');
+  await expect(reload).toBeVisible();
+  expect(interrupted).toBeGreaterThan(0);
+  offline=false;
+  await reload.click();
   await expect(page.locator('article h2')).toHaveText('Weekly report');
   await expect(page).toHaveURL(/\/dreams\?finding=f1$/);
-  expect(failed).toBe(true);
 });
