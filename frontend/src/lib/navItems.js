@@ -2,6 +2,8 @@
 // each page's <PageHeader> pull from here, so a section's glyph is identical
 // everywhere — change it once and it updates the nav and the page header together.
 import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
+import Waypoints from '@lucide/svelte/icons/waypoints';
+import MoonStar from '@lucide/svelte/icons/moon-star';
 import Network from '@lucide/svelte/icons/network';
 import Brain from '@lucide/svelte/icons/brain';
 import BellRing from '@lucide/svelte/icons/bell-ring';
@@ -13,6 +15,8 @@ import Settings from '@lucide/svelte/icons/settings';
 
 export const icons = {
   dashboard: LayoutDashboard,
+  graph: Waypoints,
+  dreams: MoonStar,
   entities: Network,
   memories: Brain,
   loops: BellRing,
@@ -27,6 +31,8 @@ export const icons = {
 // highlight; Dashboard owns the root path.
 export const navItems = [
   { href: '/', label: 'Dashboard', section: 'dashboard', match: (p) => p === '/' },
+  { href: '/graph', label: 'Graph', section: 'graph', match: (p) => p === '/graph' },
+  { href: '/dreams', label: 'Dreams', section: 'dreams', match: (p) => p === '/dreams' },
   { href: '/entities', label: 'Entities', section: 'entities', match: (p) => p.startsWith('/entities') },
   { href: '/memories', label: 'Memories', section: 'memories', match: (p) => p.startsWith('/memories') },
   { href: '/loops', label: 'Loops', section: 'loops', match: (p) => p.startsWith('/loops') },

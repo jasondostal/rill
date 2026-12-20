@@ -5,6 +5,7 @@
   import { toast } from 'svelte-sonner';
   import PageHeader from '#lib/PageHeader.svelte';
   import Copy from '@lucide/svelte/icons/copy';
+  import MoonStar from '@lucide/svelte/icons/moon-star';
   import ReviewStatus from '#lib/components/ReviewStatus.svelte';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
 
@@ -68,6 +69,7 @@
 <div class="page">
   <PageHeader section="orient" title="Orient">
     <div class="actions">
+      <a class="ghost" href="/dreams" aria-label="Open Dreams" title="Open Dreams"><MoonStar size={15} /> <span>Dreams</span></a>
       <button class="ghost" onclick={copyBlob} disabled={loading || !result?.rendered}><Copy size={15} /> Copy</button>
     </div>
   </PageHeader>
@@ -81,7 +83,7 @@
     </button>
   </form>
 
-  <ReviewStatus {project} refresh={result?.rendered_at} onChange={load} />
+  <ReviewStatus refresh={result?.rendered_at} />
 
   {#if loading}
     <div class="state loading">
@@ -117,13 +119,15 @@
   .intro { margin: -0.2rem 0 0.8rem 0; }
 
   .actions { display: flex; gap: 0.5rem; flex-shrink: 0; }
-  .actions button {
+  .actions button, .actions a {
+    display:inline-flex; align-items:center; justify-content:center; gap:.35rem;
     border: 1px solid var(--border); border-radius: var(--radius-sm);
     padding: 0.4rem 0.8rem; cursor: pointer; font-size: 0.85rem;
   }
   .actions button.primary { background: var(--accent); color: white; border-color: var(--accent); }
   .actions button.primary:hover:not(:disabled) { background: var(--accent-hi); border-color: var(--accent-hi); }
-  .actions button.ghost { background: var(--surface-2); color: var(--text-dim); }
+  .actions .ghost { background: var(--surface-2); color: var(--text-dim); }
+  .actions a:hover { border-color:var(--accent); color:var(--accent-hi); }
   .actions button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--text-faint); }
   .actions button:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -169,4 +173,12 @@
     animation: spin 0.6s linear infinite; margin: 0 auto 0.6rem;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  @media(max-width:768px) {
+    .page { padding:0; }
+    .actions button,.actions a { min-width:44px; min-height:44px; }
+    .task input { font-size:16px; }
+    .blob { padding:.9rem; }
+    .meta-bar { gap:.3rem .8rem; overflow-wrap:anywhere; }
+  }
+  @media(max-width:424px) { .actions a span { display:none; } }
 </style>

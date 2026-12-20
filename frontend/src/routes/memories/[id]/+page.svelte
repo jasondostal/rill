@@ -4,6 +4,8 @@
   import { api } from '#lib/api.js';
   import { toast } from 'svelte-sonner';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import MoonStar from '@lucide/svelte/icons/moon-star';
+  import Waypoints from '@lucide/svelte/icons/waypoints';
 
   let id = $derived(page.params.id);
 
@@ -94,6 +96,10 @@
 <div class="page">
   <nav class="breadcrumb">
     <a href="/memories"><ArrowLeft size={14} /> Memories</a>
+    {#if detail && !loading && !error}
+      <a href={'/graph?' + new URLSearchParams({ source: detail.id })}><Waypoints size={15}/> Graph</a>
+      <a href={'/dreams?' + new URLSearchParams({ source: detail.id })}><MoonStar size={15}/> Trace in Dreams</a>
+    {/if}
   </nav>
 
   {#if !isReady}
@@ -187,8 +193,12 @@
 
 <style>
   .page { padding: 1rem 1.5rem; max-width: 1100px; }
-  .breadcrumb { margin-bottom: 0.5rem; font-size: 0.85rem; }
-  .breadcrumb a { color: var(--accent); text-decoration: none; }
+  .breadcrumb { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; justify-content:space-between; margin-bottom: 0.5rem; font-size: 0.85rem; }
+  @media(max-width:768px) {
+    .page { padding:0; }
+    .breadcrumb a { display:inline-flex; align-items:center; gap:.35rem; min-height:44px; }
+  }
+  .breadcrumb a { display:inline-flex; align-items:center; gap:.35rem; color:var(--accent-hi); text-decoration:none; }
   .breadcrumb a:hover { color: var(--accent-hi); }
 
   .head {
@@ -304,5 +314,9 @@
   code {
     font-family: var(--font-mono); font-size: 0.85em;
     background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: var(--radius-sm);
+  }
+  @media(max-width:768px) {
+    .actions button { min-height:44px; }
+    textarea.details { font-size:16px; }
   }
 </style>

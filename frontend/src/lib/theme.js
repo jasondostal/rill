@@ -61,7 +61,7 @@ export function applyTheme(p) {
 
   // ----- accent -----
   set('--accent', ok(p.accentL, p.accentC, p.accentH));
-  set('--accent-hi', ok(Math.min(0.92, p.accentL + 0.12), p.accentC * 0.9, p.accentH));
+  set('--accent-hi', ok(light ? Math.min(0.48, p.accentL) : Math.min(0.92, p.accentL + 0.12), p.accentC * 0.9, p.accentH));
   set('--accent-fg', ok(0.985, 0.012, p.accentH));
   set('--accent-bg', ok(p.accentL, p.accentC, p.accentH, light ? 0.12 : 0.16));
   set('--accent-line', ok(p.accentL, p.accentC, p.accentH, 0.35));

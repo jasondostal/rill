@@ -41,7 +41,7 @@
             s('--border', ok(p.bgL + 0.095, bgC * 0.9, bgH)); s('--border-strong', ok(p.bgL + 0.185, bgC, bgH));
             s('--text', ok(0.965, 0.007, bgH)); s('--text-dim', ok(0.745, 0.012, bgH)); s('--text-faint', ok(0.555, 0.016, bgH));
           }
-          s('--accent', ok(p.accentL, p.accentC, p.accentH)); s('--accent-hi', ok(Math.min(0.92, p.accentL + 0.12), p.accentC * 0.9, p.accentH));
+          s('--accent', ok(p.accentL, p.accentC, p.accentH)); s('--accent-hi', ok(light ? Math.min(0.48, p.accentL) : Math.min(0.92, p.accentL + 0.12), p.accentC * 0.9, p.accentH));
           s('--accent-fg', ok(0.985, 0.012, p.accentH)); s('--accent-bg', ok(p.accentL, p.accentC, p.accentH, light ? 0.12 : 0.16));
           s('--accent-line', ok(p.accentL, p.accentC, p.accentH, 0.35));
           s('--destructive', ok(light ? 0.55 : 0.66, 0.20, 32)); s('--destructive-bg', ok(0.66, 0.20, 32, 0.16));

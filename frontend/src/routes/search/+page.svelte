@@ -3,7 +3,10 @@
   import { api } from '#lib/api.js';
   import { prefs } from '#lib/prefs.js';
   import PageHeader from '#lib/PageHeader.svelte';
-  import { memoryHref } from '#lib/memory.js';
+  import { entityHref, memoryHref } from '#lib/memory.js';
+  import { graphHref } from '#lib/explore/shared.js';
+  import Trace from './Trace.svelte';
+  import Waypoints from '@lucide/svelte/icons/waypoints';
   import Findings from '#lib/components/Findings.svelte';
   import Star from '@lucide/svelte/icons/star';
 
@@ -20,6 +23,7 @@
   let loading = $state(false);
   let error = $state('');
   let lastQuery = $state('');
+  let used = $state.raw({});
 
   let searchSeq = 0;
   async function runSearch() {
@@ -28,14 +32,16 @@
     loading = true;
     error = '';
     try {
-      const args = { k, strategy };
+      const args = { k, strategy, explain:true };
       if (kind) args.kind = kind;
       if (author) args.author = author;
       if (project) args.project = project;
-      const r = await api.recall(strategy === 'literal' ? query : query.trim(), args);
+      const submitted = strategy === 'literal' ? query : query.trim();
+      const r = await api.recall(submitted, args);
       if (mySeq !== searchSeq) return;
       result = r;
-      lastQuery = query.trim();
+      lastQuery = submitted;
+      used = args;
     } catch (e) {
       if (mySeq !== searchSeq) return;
       error = e.message || 'Search failed';
@@ -59,13 +65,6 @@
     window.addEventListener('project-changed', handler);
     return () => window.removeEventListener('project-changed', handler);
   });
-
-  function entityHref(e) {
-    let slug = e.id;
-    const colon = slug.indexOf(':');
-    if (colon >= 0) slug = slug.slice(colon + 1).replace(/`/g, '');
-    return `/entities/${encodeURIComponent(e.type)}/${encodeURIComponent(slug)}`;
-  }
 
 </script>
 
@@ -108,12 +107,18 @@
     </button>
   </form>
 
+  {#if !loading && result?.trace}
+    {#key result}
+      <Trace trace={result.trace} strategy={used.strategy} filtered={used.kind || used.author}/>
+    {/key}
+  {/if}
   {#if loading}
     <div class="state loading" role="status">Searching memories…</div>
   {:else if error}
     <div class="state error">
       <h2>Search failed</h2>
       <p>{error}</p>
+      <button class="retry" onclick={runSearch}>Retry</button>
     </div>
   {:else if !result}
     <div class="state empty">
@@ -145,12 +150,14 @@
                 <span class="kind kind-{m.kind}">{m.kind}</span>
                 <span class="summary">{m.memory ?? m.summary}</span>
                 <span class="meta">
+                  {#if m.historical}<span>Historical</span>{/if}
                   {#if m.project}<span class="project">{m.project}</span>{/if}
                   {#if m.author}<span class="author">by {m.author}</span>{/if}
                   {#if m.created_at}<time datetime={m.created_at}>{new Date(m.created_at).toLocaleDateString()}</time>{/if}
                   {#if m.distance != null}<span class="dist">cosine {m.distance.toFixed(3)}</span>{/if}
                 </span>
               </a>
+              <Trace hit={m} strategy={used.strategy}/>
             </li>
           {/each}
         </ol>
@@ -171,6 +178,7 @@
                 </span>
                 <span class="meta">{e.mention_count} mentions</span>
               </a>
+              <a class="explore" href={graphHref(e)} aria-label={'Explore ' + e.name + ' in Graph'}><Waypoints size={16}/> Graph</a>
             </li>
           {/each}
         </ul>
@@ -234,6 +242,18 @@
     .kind { justify-self: start; }
   }
   .entities a { grid-template-columns: 8rem 1fr auto; }
+  .entities li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.4rem; }
+  .entities .name { overflow-wrap:anywhere; }
+  .entities .explore { display:flex; align-items:center; justify-content:center; gap:.35rem; color:var(--accent-hi); font-size:.79rem; }
+  .retry { color:var(--accent-hi); cursor:pointer; }
+  @media(max-width:768px) {
+    .page { padding:0; }
+    .muted-small { display:none; }
+    .filters input, .filters select, .filters .primary { min-height:44px; font-size:16px; }
+    .filters select { max-width:100%; }
+    .entities a { grid-template-columns:1fr; gap:.2rem; }
+    .type-pill { justify-self:start; }
+  }
   .hits a:hover, .entities a:hover { border-color: var(--accent); }
 
   .kind {

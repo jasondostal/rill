@@ -104,6 +104,7 @@ export const api = {
         } catch { return false; }
     },
     dreamStatus: () => get('/api/dreams/status'),
+    dreamActivity: source => get('/api/dreams/activity' + (source ? '?' + new URLSearchParams({ source }) : '')),
     reviews: (project) => get('/api/dreams/reviews' + (project ? '?' + new URLSearchParams({ project }) : '')).then(r => r.reviews),
     setReviewHidden: (id, hidden) => post('/api/dreams/' + encodeURIComponent(id) + '/visibility', { hidden }),
     orient: ({ project, task } = {}) => {
@@ -115,6 +116,7 @@ export const api = {
     // ============================================================
     // Memory: entities
     // ============================================================
+    graph: () => get('/api/graph'),
     listEntities: (args = {}) => {
         const p = new URLSearchParams();
         if (args.type) p.set('type', args.type);

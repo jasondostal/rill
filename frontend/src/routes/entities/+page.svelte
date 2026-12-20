@@ -102,7 +102,9 @@
 </svelte:head>
 
 <div class="page">
-  <PageHeader section="entities" title="Entities" />
+  <PageHeader section="entities" title="Entities">
+    <a href="/graph">Explore graph</a>
+  </PageHeader>
 
   {#if !isReady}
     <div class="state empty">
@@ -151,11 +153,13 @@
         <h2>No entities yet</h2>
         <p>
           {#if typeFilter && promotedOnly}
-            No promoted entities of type <strong>{typeFilter}</strong>. Try clearing the filter, or use <code>remember</code> / <code>rill remember</code> to add one.
+            No promoted entities of type <strong>{typeFilter}</strong>. Clear the filters to browse the other entities.
           {:else if typeFilter}
-            No entities of type <strong>{typeFilter}</strong>. Use <code>remember</code> to create one with this type, or change the filter.
+            No entities of type <strong>{typeFilter}</strong>. Try another type.
+          {:else if promotedOnly}
+            No promoted entities. Clear the promoted filter to see all entities.
           {:else}
-            The store has no entities. Run <code>rill remember</code> with a payload, then refresh.
+            No saved entities yet. <a href="/graph">Explore the graph</a> to see relationships from published dreams.
           {/if}
         </p>
       </div>
@@ -167,7 +171,7 @@
               <span class="type-pill" data-type={row.type}>{row.type}</span>
               <span class="name">
                 {row.name}
-                {#if row.promoted}<span class="promoted" title="Promoted — appears in orient"><Star size={13} fill="currentColor" /></span>{/if}
+                {#if row.promoted}<span class="promoted" title="Promoted entity"><Star size={13} fill="currentColor" /></span>{/if}
               </span>
               {#if row.summary}<span class="summary">{row.summary}</span>{/if}
               <span class="meta">

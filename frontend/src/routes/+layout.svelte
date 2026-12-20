@@ -93,7 +93,9 @@
   });
 
   afterNavigate((nav) => {
-    if (!nav.to) return;
+    // In-page selection history (graph nodes, dream receipts) keeps the
+    // authenticated page mounted, including its scroll and filter state.
+    if (!nav.to || nav.shallow) return;
     path = nav.to.url.pathname;
     navOpen = false;
     checkAuth();

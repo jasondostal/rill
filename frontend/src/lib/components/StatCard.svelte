@@ -18,10 +18,10 @@
 </section>
 
 <style>
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 15px 17px 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; padding:0; min-width:0; container-type:inline-size; }
+  .card-head { display: flex; flex-wrap:wrap; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 15px 17px 0; }
   .card-head-l { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; min-width: 0; }
-  .card-head-r { flex: none; }
+  .card-head-r { flex: none; max-width:100%; }
   .card-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; margin: 0; color: var(--text); }
   .card-sub { font-family: var(--font-mono); font-size: 11px; color: var(--text-faint); }
   .card-body { padding: 15px 17px 17px; }

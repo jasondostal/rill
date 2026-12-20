@@ -106,8 +106,12 @@ main {
   border-right: 1px solid var(--border);
   padding: 1rem 0.75rem;
   display: flex; flex-direction: column; gap: 0.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   z-index: 40;
 }
+.sidebar > * { flex-shrink: 0; }
 
 /* Mobile sidebar: collapsed off-screen by default; .open slides it in.
    afterNavigate clears .open so picking a page auto-closes the drawer. */
@@ -119,6 +123,9 @@ main {
     box-shadow: 0 0 24px rgba(0,0,0,0.5);
   }
   .sidebar.open { transform: translateX(0); }
+  .sidebar:not(.open) { visibility: hidden; }
+  .sidebar .logo { padding-left: 2.75rem; }
+  .sidebar a { min-height: 44px; }
 }
 
 .nav-toggle {

@@ -16,22 +16,24 @@
       prev = top;
     }
     const max = Math.max(...prev, 1);
-    const niceMax = Math.ceil(max / 100) * 100 || 100;
+    const ticks = Math.min(4, max);
+    const step = Math.ceil(max / ticks);
+    const niceMax = ticks * step;
     const x = (i) => pad.l + (i / Math.max(1, n - 1)) * innerW;
-    const y = (val) => pad.t + innerH - (val / max) * innerH;
-    const ticks = 4;
+    const y = (val) => pad.t + innerH - (val / niceMax) * innerH;
     const gridlines = Array.from({ length: ticks + 1 }, (_, t) => {
       const gv = (niceMax / ticks) * t;
-      return { gv, gy: y(gv), label: gv >= 1000 ? gv / 1000 + 'k' : gv };
+      return { gv, gy: y(gv), label: gv.toLocaleString() };
     });
     const polys = stacks.map((st) => {
       const up = st.upper.map((val, k) => `${x(k)},${y(val)}`);
       const lo = st.lower.map((val, k) => `${x(k)},${y(val)}`).reverse();
       return { color: st.color, poly: [...up, ...lo].join(' '), line: st.upper.map((val, k) => `${x(k)},${y(val)}`).join(' ') };
     });
-    const xLabels = [0, Math.floor(n / 3), Math.floor((2 * n) / 3), n - 1].map((i) => ({
+    const marks = width < 380 ? [0,Math.floor(n/2),n-1] : [0, Math.floor(n / 3), Math.floor((2 * n) / 3), n - 1];
+    const xLabels = [...new Set(marks)].map((i) => ({
       x: x(i), anchor: i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle',
-      text: new Date(dates[i]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      text: new Date(dates[i]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone:'UTC' }),
     }));
     return { gridlines, polys, xLabels };
   });

@@ -16,11 +16,18 @@
   import { KINDS, projectColor } from '#lib/colors.js';
   import { api } from '#lib/api.js';
   import Brain from '@lucide/svelte/icons/brain';
+  import MoonStar from '@lucide/svelte/icons/moon-star';
+  import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+  import Waypoints from '@lucide/svelte/icons/waypoints';
+  import { count, label } from '#lib/explore/shared.js';
+  import { memoryHref } from '#lib/memory.js';
 
   let range = $state('90d');
   let loading = $state(true);
   let error = $state('');
   let stats = $state(null);
+  let worker = $state.raw(null);
+  let chartWidth = $state(760);
 
   async function load(r) {
     loading = true; error = '';
@@ -33,7 +40,10 @@
       loading = false;
     }
   }
-  onMount(() => load(range));
+  onMount(() => {
+    load(range);
+    api.dreamStatus().then(result => worker = result).catch(() => {});
+  });
   function setRange(r) { range = r; load(r); }
 
   const kindColor = (id) => `var(--k-${id})`;
@@ -100,6 +110,17 @@
       via the <code class="mono">remember</code> tool, or browse <a href="/memories">Memories</a>.</div>
   </div>
 {:else}
+  <div class="inspect">
+    <a href="/graph"><Waypoints size={18}/><strong>Explore graph</strong><ArrowUpRight size={15}/></a>
+    <a href="/dreams">
+      <MoonStar size={18}/><strong>Dreams</strong>
+      {#if worker}
+        <span>{label(worker.state)}{worker.daily_cents ? ' · ' + count(worker.facts,'automatic finding') + ' · ' + worker.pending + ' pending' : ''}</span>
+        {#if worker.conflicts}<span class="warning">{count(worker.conflicts,'conflict')}</span>{/if}
+      {/if}
+      <ArrowUpRight size={15}/>
+    </a>
+  </div>
   <div class="kpi-row">
     {#each kpiDefs as k (k.key)}
       <div class="kpi">
@@ -118,7 +139,9 @@
         {#snippet right()}
           <Legend columns={4} items={KINDS.map((id) => ({ label: id, color: kindColor(id) }))} />
         {/snippet}
-        <StackedArea series={areaSeries} dates={stats.dates} width={760} height={300} />
+        <div bind:clientWidth={chartWidth}>
+          <StackedArea series={areaSeries} dates={stats.dates} width={Math.max(chartWidth,220)} height={chartWidth < 460 ? 185 : 300} />
+        </div>
       </StatCard>
     </div>
 
@@ -168,7 +191,7 @@
             <li class="recent-row">
               <span class="r-id mono">#{shortId(m.id)}</span>
               <KindBadge kind={m.kind} small />
-              <span class="r-text">{m.memory ?? m.summary}</span>
+              <a class="r-text" href={memoryHref(m.id)}>{m.memory ?? m.summary}</a>
               <ProjectChip name={m.project} />
               <span class="r-ago mono">{ago(m.created_at)}</span>
             </li>
@@ -182,6 +205,14 @@
 <style>
   .mono { font-family: var(--font-mono); }
   .ph-meta { font-size: 12px; color: var(--text-faint); }
+  .inspect { display:flex; align-items:stretch; gap:.75rem; margin:.5rem 0 .9rem; }
+  .inspect a { display:flex; align-items:center; gap:.56rem; border:1px solid var(--border); padding:.75rem .95rem; border-radius:var(--radius); background:var(--surface); color:var(--accent-hi); font-size:.84rem; flex-wrap:wrap; }
+  .inspect a:hover { border-color:var(--accent); }
+  .inspect a:last-child { flex:1; }
+  .inspect strong { font-weight:560; }
+  .inspect a :global(svg:last-child) { margin-left:auto; }
+  .inspect span { color:var(--text-dim); font-size:.78rem; }
+  .inspect .warning { color:var(--warning); }
   .seg { display: flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; }
   .seg-btn { padding: 5px 12px; border: none; background: none; cursor: pointer; color: var(--text-faint); border-radius: 5px; font-size: 12px; }
   .seg-btn:hover { color: var(--text); }
@@ -198,7 +229,7 @@
   .state-sub { font-size: 13px; color: var(--text-dim); max-width: 420px; }
 
   .kpi-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 16px; }
-  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; display: flex; flex-direction: column; gap: 6px; }
+  .kpi { min-width:0; overflow:hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; display: flex; flex-direction: column; gap: 6px; }
   .kpi-top { display: flex; align-items: center; justify-content: space-between; }
   .kpi-label { font-size: 11.5px; color: var(--text-dim); }
   .kpi-value { font-size: 27px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.05; color: var(--text); }
@@ -235,7 +266,12 @@
     .span-2, .span-3 { grid-column: span 2; }
   }
   @media (max-width: 720px) {
-    .kpi-row, .dash-grid { grid-template-columns: 1fr; }
+    :global(main:has(.kpi-row) .page-header) { flex-wrap:wrap; }
+    .ph-meta { display:none; }
+    .inspect { flex-direction:column; gap:.4rem; }
+    .inspect a { padding:.65rem .8rem; }
+    .kpi-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+    .dash-grid { grid-template-columns:minmax(0,1fr); }
     .span-2, .span-3 { grid-column: span 1; }
     .recent-row { grid-template-columns: auto 1fr auto; }
     .recent-row :global(.kind-badge), .r-id { display: none; }

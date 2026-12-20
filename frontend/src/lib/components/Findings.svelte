@@ -1,12 +1,8 @@
 <script>
   import { memoryHref } from '#lib/memory.js';
+  import { evidence, detailsHref, relationHref } from '#lib/explore/shared.js';
 
   let { rows } = $props();
-  const roles = [['sources', 'support'], ['earlier', 'earlier'], ['exceptions', 'exception'], ['contrary', 'contrary']];
-  function references(f) {
-    if (f.quotes?.length) return f.quotes;
-    return roles.flatMap(([key, role]) => (f[key] || []).map(id => ({ id, role })));
-  }
 </script>
 
 <ul class="findings">
@@ -29,11 +25,15 @@
         <a href={memoryHref(newer)}>Compare with the newer note</a>
       {/if}
       <details>
-        <summary>Evidence ({references(finding).length})</summary>
+        <summary>Evidence ({evidence(finding).length})</summary>
+        {#if finding.run_id}<a href={detailsHref(finding)}>Inspect in Dreams</a>{/if}
         {#if finding.relation}
-          <div class="relation">{finding.relation.subject} → {finding.relation.predicate} → {finding.relation.object}</div>
+          <div class="relation">
+            {finding.relation.subject} → {finding.relation.predicate.replaceAll('_',' ')} → {finding.relation.object}
+            {#if finding.id}<a href={relationHref(finding)}>See in Graph</a>{/if}
+          </div>
         {/if}
-        {#each references(finding) as ref}
+        {#each evidence(finding) as ref}
           <div class="citation">
             <a href={memoryHref(ref.id)}>{ref.role} · {ref.id.replaceAll('`', '')}</a>
             {#if ref.text}<blockquote>{ref.text}</blockquote>{/if}

@@ -3,6 +3,9 @@
   import { page } from '$app/state';
   import { beforeNavigate, goto } from '$app/navigation';
   import { api } from '#lib/api.js';
+  import { graphHref } from '#lib/explore/shared.js';
+  import { memoryHref } from '#lib/memory.js';
+  import Waypoints from '@lucide/svelte/icons/waypoints';
   import { toast } from 'svelte-sonner';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import AlertTriangle from '@lucide/svelte/icons/triangle-alert';
@@ -325,6 +328,9 @@
 <div class="page">
   <nav class="breadcrumb">
     <a href="/entities"><ArrowLeft size={14} /> Entities</a>
+    {#if detail && !loading && !error}
+      <a href={graphHref(detail)}><Waypoints size={15}/> Explore in Graph</a>
+    {/if}
   </nav>
 
   {#if !isReady}
@@ -353,13 +359,13 @@
       <div>
         <h1>
           {detail.name}
-          {#if detail.promoted}<span class="promoted" title="Promoted — appears in orient"><Star size={15} fill="currentColor" /></span>{/if}
+          {#if detail.promoted}<span class="promoted" title="Promoted entity"><Star size={15} fill="currentColor" /></span>{/if}
         </h1>
         <div class="meta">
           <span class="type-pill">{detail.type}</span>
           {#if detail.version}<span class="version-pill" title="Current version (bi-temporal)">v{detail.version}</span>{/if}
-          {#if detail.aliases && detail.aliases.length > 1}
-            <span>aliases: {detail.aliases.filter(a => a !== detail.name).join(', ')}</span>
+          {#if detail.aliases?.some(a=>a!==detail.name)}
+            <span>Also known as {detail.aliases.filter(a => a !== detail.name).join(', ')}</span>
           {/if}
           <span>{detail.mention_count} mentions</span>
           <span>first seen {fmtDate(detail.first_seen)}</span>
@@ -374,8 +380,8 @@
           onclick={togglePromoted}
           disabled={busy}
           title={detail.promoted
-            ? 'Demote — remove from the orient render (entity still exists, still mentioned by memories)'
-            : 'Promote — include this entity in the orient render that agents see at session start'}
+            ? 'Remove the promoted marker. Keep the entity and its links.'
+            : 'Mark this entity as promoted in the directory. The briefing selects its own evidence.'}
         >
           {detail.promoted ? 'Demote' : 'Promote'}
         </button>
@@ -453,7 +459,7 @@
         <pre class="derived-view">{detail.derived_card}</pre>
       {:else}
         <div class="derived-empty">
-          No graph data yet. Add edges below or write a memory mentioning this entity, and content will appear here.
+          No card has been generated. Explore the graph or inspect the saved relationships below.
         </div>
       {/if}
     </section>
@@ -477,7 +483,7 @@
         </div>
       </div>
       <p class="card-help">
-        Your free-form commentary about this entity. Orient renders this <strong>above</strong> the derived card, so it's the first thing agents see. Autosaves 1.2s after you stop typing; ⌘S / Ctrl+S also works.
+        Your notes about this entity. Saves automatically after 1.2 seconds, or press ⌘S or Ctrl+S.
       </p>
       <div class="editor">
         <textarea
@@ -603,7 +609,7 @@
                 <button class="forget" onclick={() => forgetMemory(m.memory_id)} title="Soft-delete this memory">forget</button>
               </div>
               <div class="summary">{m.summary}</div>
-              <div class="memid">{shortMemId(m.memory_id)}</div>
+              <a class="memid" href={memoryHref(m.memory_id)}>Open memory · {shortMemId(m.memory_id)}</a>
             </li>
           {/each}
         </ul>
@@ -638,12 +644,13 @@
 
 <style>
   .page { padding: 1rem 1.5rem; max-width: 1100px; }
-  .breadcrumb { margin-bottom: 0.5rem; font-size: 0.85rem; }
-  .breadcrumb a { color: var(--accent); text-decoration: none; }
+  .breadcrumb { display:flex; align-items:center; flex-wrap:wrap; gap: .5rem; justify-content:space-between; margin-bottom: 0.5rem; font-size: 0.85rem; }
+  .breadcrumb a { display:inline-flex; align-items:center; gap:.35rem; color:var(--accent-hi); text-decoration:none; }
   .breadcrumb a:hover { color: var(--accent-hi); }
 
   .head {
-    display: flex; justify-content: space-between; align-items: flex-start;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    overflow-wrap:anywhere;
     gap: 1rem; padding: 0.6rem 0.8rem;
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius-sm); margin-bottom: 1rem;
@@ -664,7 +671,7 @@
     text-transform: uppercase; letter-spacing: 0.05em;
   }
   .promoted { color: var(--warning); margin-left: 0.3rem; }
-  .actions { display: flex; gap: 0.3rem; }
+  .actions { display: flex; flex-wrap:wrap; gap: 0.3rem; }
   .actions button {
     background: var(--surface-2); color: var(--text);
     border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -863,7 +870,7 @@
   }
   .mention-head .forget:hover { color: var(--destructive); border-color: var(--destructive); }
   .summary { color: var(--text); margin-bottom: 0.2rem; }
-  .memid { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-faint); }
+  .memid { font-family: var(--font-mono); font-size: 0.73rem; color: var(--accent-hi); }
 
   .edges li { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
   .edges .direction { color: var(--text-faint); font-family: var(--font-mono); }
@@ -951,4 +958,18 @@
     text-transform: uppercase; letter-spacing: 0.05em;
   }
   .ed-title { color: var(--text); }
+  .card-header,.editor-toolbar,.related h2,.entity-docs a { flex-wrap:wrap; }
+  .head > div, .editor, .card-section, .related { min-width:0; overflow-wrap:anywhere; }
+  @media(max-width:768px) {
+    .page { padding:0; }
+    .head { gap:.7rem; }
+    .actions button, .breadcrumb a, .editor-toolbar button, .ed-new, .related h2 .add-edge, .mention-head .forget {
+      min-height:44px; display:inline-flex; align-items:center; justify-content:center; gap:.3rem;
+    }
+    .actions button { min-width:44px; }
+    .merge-form label,.version-form label,.add-edge-form label { width:100%; min-width:0; }
+    .merge-form input,.version-form input,.add-edge-form input,.add-edge-form select,.editor textarea {
+      max-width:100%; min-width:0; min-height:44px; font-size:16px;
+    }
+  }
 </style>

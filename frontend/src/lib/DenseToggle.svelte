@@ -9,6 +9,7 @@
 <button
   class="dense-toggle"
   onclick={ontoggle}
+  aria-label={dense ? 'Card view' : 'Dense view'}
   title={dense ? 'Card view' : 'Dense view'}
 >
   {#if dense}
@@ -27,4 +28,7 @@
     font-family: inherit; flex-shrink: 0;
   }
   .dense-toggle:hover { background: var(--surface-2); color: var(--text); }
+  @media (max-width: 768px), (pointer: coarse) {
+    .dense-toggle { width: 44px; height: 44px; }
+  }
 </style>
