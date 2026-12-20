@@ -8,6 +8,7 @@
 !internal/db/schema.surql
 !internal/memory/discovery.txt
 !internal/dream/extract.txt
+!internal/dream/focus.txt
 !internal/dream/check.txt
 !internal/dream/summary.txt
 !internal/dream/reconcile.txt
