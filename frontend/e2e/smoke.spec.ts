@@ -38,18 +38,20 @@ test('sidebar exposes Dashboard, Memories and Color System', async ({ page }) =>
 test('memories page: kind filter chips + dense rows', async ({ page }) => {
   await page.goto('/memories');
   await expect(page.locator('main h1')).toHaveText('Memories');
-  // Kind chips (all + 7 kinds).
-  await expect(page.locator('.fchip.kchip')).toHaveCount(7);
+  // The eight structured kinds and the raw note format.
+  await expect(page.locator('.fchip.kchip')).toHaveCount(9);
+  await expect(page.locator('.fchip.kchip', { hasText: 'note' })).toBeVisible();
   // Rows render; filtering to "decision" narrows the list and every visible
   // row is a decision (count-resilient — shared DB accrues verification data).
+  await expect(page.locator('.mem-row').first()).toBeVisible();
   const total = await page.locator('.mem-row').count();
   expect(total).toBeGreaterThan(0);
   await page.locator('.fchip.kchip', { hasText: 'decision' }).click();
-  await page.waitForTimeout(300);
+  await expect(page.locator('.mem-row .kind-badge').first()).toHaveText('decision');
   const filtered = await page.locator('.mem-row').count();
   expect(filtered).toBeGreaterThan(0);
   expect(filtered).toBeLessThanOrEqual(total);
-  await expect(page.locator('.mem-row .kind-badge').first()).toHaveText('decision');
+  await expect(page.locator('.mem-row .kind-badge')).toHaveText(Array(filtered).fill('decision'));
 });
 
 test('color system page renders live oklch tokens', async ({ page }) => {

@@ -193,6 +193,9 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
+      - name: Check graph exploration, dream evidence and retrieval traces
+        working-directory: frontend
+        run: npm run test:explorer
       - name: Check CLI, MCP and Chromium against the packaged server
         run: python3 -B deploy/pilot/test-clients.py rill:ci --keyword --web
       - uses: aquasecurity/trivy-action@v0.36.0

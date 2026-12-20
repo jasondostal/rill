@@ -106,7 +106,7 @@ The configured route is `deepseek/deepseek-v4.1-flash-1214` via OpenRouter, limi
 | Restore a current review | `rill dream restore "$review_id"` | Same route with `{"hidden":false}` |
 | Clear malformed reply holds | `rill dream retry` | `POST /api/dreams/retry` with `{}` |
 
-Status requires read access. The other operations in the table require read and admin access. The web Orient page shows status and lets administrators inspect evidence and withdraw or restore reviews. Withdrawing a primary review can suppress dependent interpretations. Direct lookup of an original remains possible. Forgetting hides the original and invalidates dependent reviews. Original events and prior review receipts still exist in storage and backups.
+Status requires read access. The other operations in the table require read and admin access. The web Orient page links to [Dreams](exploring-memory.md), where readers can inspect published evidence and administrators can withdraw or restore reviews. Withdrawing a primary review can suppress dependent interpretations. Direct lookup of an original remains possible. Forgetting hides the original and invalidates dependent reviews. Original events and prior review receipts still exist in storage and backups.
 
 `current_sources` counts current non-rule records. `local_only` counts those outside the current inference policy. `reviewed` measures coverage, including reviewed notes with no supported finding. It does not measure accuracy. Check pending records, last publication, conflicts, rejected claims, withdrawals and deferred batches. A blocked worker leaves capture and direct search available.
 

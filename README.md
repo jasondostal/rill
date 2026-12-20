@@ -32,7 +32,7 @@ To try the capture API without a persistent installation, run `python3 scripts/t
 
 ## Using Rill
 
-**Web UI** — capture, search and edit notes, inspect linked entities and manage follow-ups. Press Cmd-K or Ctrl-K to search across memories.
+**Web UI** — capture, search and edit notes, inspect linked entities and manage follow-ups. Press Cmd-K or Ctrl-K to search across memories. [Explore Graph and Dreams](docs/exploring-memory.md) to trace a result back to its original wording, follow a relationship, or see how a decision changed.
 
 **CLI** — build with `go build -o rill ./cmd/rill` and put the binary on your path. Set `RILL_HOST=http://127.0.0.1:9090` and `RILL_TOKEN` in the client environment.
 
@@ -72,7 +72,7 @@ Manage tokens via the web UI at `/settings`. See [DEPLOY.md](docs/DEPLOY.md) for
 |-------|--------|-----|
 | Language | Go 1.26 | Single binary, fast concurrency, small footprint |
 | Database | SurrealDB 3.3.5 | Documents + graph + vectors in one engine |
-| Frontend | SvelteKit 2 | Dark theme, OKLCH colors, instant HMR |
+| Frontend | SvelteKit 3 | Light and dark themes, interactive graph and evidence explorer |
 | Auth | Bearer tokens + RILL_AUTH_MODE | PATs for agents, local login or SSO for humans |
 
 Rill ranks memories using full-text search, optional vector similarity and links in the entity graph. Run `rill recall "your question" --explain` to see which signals contributed to each result. The [capture and retrieval guide](docs/freeform-capture.md) also uses citations from reviewed findings and presents interpretations separately from the original notes.

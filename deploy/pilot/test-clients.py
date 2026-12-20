@@ -115,6 +115,9 @@ def check(launch, client, options):
         assert cli("--version").strip() == "rill version " + server["version"]
         assert not request("/api/memories")["memories"]
         assert not request("/api/entities")["entities"]
+        graph = request("/api/graph")
+        assert graph["nodes"] == graph["edges"] == [] and graph["sources"] == {}
+        assert request("/api/dreams/activity") == {"entries": []}
         tools = {t["name"]: t["inputSchema"] for t in rpc("tools/list", {})["tools"]}
         assert {"recall", "orient", "doc_get", "edit_memory", "list_memories"} <= tools.keys()
         assert not {"add_edge", "get_entity", "find_entity"}.intersection(tools)
@@ -173,10 +176,15 @@ def check(launch, client, options):
              "text": "Rowan runs the gallery.", "sources": [profile]}]}
         cli("dream", "submit", packet["id"], data=json.dumps(draft))
         assert "Rowan runs" not in cli("orient")
+        assert not request("/api/dreams/activity")["entries"]
         cli("dream", "publish", packet["id"])
         assert "Rowan runs the gallery." in mcp("orient")["rendered"]
+        published, = request("/api/dreams/activity")["entries"]
+        assert published["type"] == "briefing" and published["inputs"][0]["id"] == profile
+        assert published["findings"][0]["text"] == "Rowan runs the gallery."
         cli("edit-memory", profile, "--memory", "Rowan has retired.")
         assert "Rowan runs" not in cli("orient")
+        assert not request("/api/dreams/activity")["entries"]
         cli("forget", profile)
         print("CLI passed. Capture, headers, read, pin, scope, follow-up, correction, reviewed profile, status and forget.")
         response = request("/api/recall", {"query": "fixture lantern", "explain": True})

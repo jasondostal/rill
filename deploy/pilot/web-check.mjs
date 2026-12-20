@@ -61,11 +61,15 @@ try {
   await labelled('Search mode').selectOption('literal')
   await button('Search').click()
   await visible('.hits', 'Harbor signal at sunset')
+  await page.locator('details.trace summary').click()
+  await visible('.trace', 'Exact phrase')
+  await page.locator('.hits .why summary').first().click()
+  await visible('.hits .why', 'Exact phrase · #1')
   await page.locator('.hits a').first().click()
   await visible('pre.details', 'indigo lens')
   await page.goto('/orient')
   await page.locator('pre.blob').waitFor()
-  await visible('.review', 'Manual review only')
+  await visible('.review', 'Background review · manual')
   await labelled('Task').fill('Which lens should I use for the harbor signal?')
   await button('Find context').click()
   await visible('pre.blob', 'Task evidence')
@@ -96,11 +100,20 @@ try {
   await button('Close it').click()
   await row.waitFor({ state: 'detached' })
   assert.deepEqual(captured, [{ memory: note }, { memory: task }])
+  // The embedded SPA must serve deep links under the same content policy
+  // as the rest of the app, even before any relationship is published.
+  await page.goto('/graph')
+  await visible('main', 'No graph connections yet')
+  await page.goto('/dreams')
+  await visible('.worker', 'Manual')
+  await visible('main', 'No published reviews yet')
   // Check both sides of a conflict and the admin withdrawal interaction
   // without sending synthetic notes to an inference provider.
   let hidden = false
   const reviewID = 'dream_page:p' + 'a'.repeat(64)
+  const published = '2026-01-01T12:00:00Z'
   const finding = {
+    id: 'opening', run_id: reviewID, scope: 'Opening hours', evidence_through: published,
     section: 'decision', kind: 'conflict', text: 'The opening time is disputed.',
     relation: { subject: 'Museum', predicate: 'opens at', object: 'an uncertain time' },
     quotes: [{ id: 'memory:first', role: 'support', text: 'Open at six.' },
@@ -111,8 +124,12 @@ try {
     const path = decodeURIComponent(new URL(req.url()).pathname)
     if (path.endsWith('/status')) return route.fulfill({ json: {
       state: 'ready', reviewed: 2, local_only: 1, pending: 0, conflicts: hidden ? 0 : 1,
-      daily_cents: 5, spend: {used: 500}, manage: true
+      current_sources: 3, daily_cents: 5, spend: {used: 500, total: 500, calls: 1}, manage: true
     } })
+    if (path.endsWith('/activity')) return route.fulfill({ json: { entries: hidden ? [] : [{
+      id: reviewID, type: 'review', project: '', model: 'fixture', published_at: published,
+      inputs: finding.quotes.map(q => ({ id: q.id, revision: published })), targets: 2, findings: [finding]
+    }] } })
     if (path.endsWith('/reviews')) return route.fulfill({ json: { reviews: [{
       id: reviewID, published_at: '2026-01-01T12:00:00Z', inputs: 2, hidden, rejected: 0,
       replacements: 0, findings: hidden ? [] : [finding]
@@ -125,14 +142,15 @@ try {
   })
   await page.goto('/orient')
   await visible('.review', '1 unresolved conflict')
-  await button('Inspect reviews').click()
-  await page.locator('.review-row > summary').click()
-  await page.locator('.findings summary').click()
-  await visible('.citation', 'Open at seven.')
+  await page.getByRole('link', { name: '1 unresolved conflict' }).click()
+  await visible('article .passage', 'Open at seven.')
+  await button('Inspect review').click()
   await button('Hide review').click()
-  await visible('.review-row summary', 'Hidden')
+  await button('Confirm hide').click()
+  await visible('.reading-pane', 'Hidden')
   await button('Restore review').click()
-  await visible('.review-row summary', 'Conflict')
+  await button('Confirm restore').click()
+  await visible('.reading-pane', 'opening time is disputed')
   assert.equal(hidden, false)
   await page.route(host + '/api/recall', route => route.fulfill({ json: { findings: [finding], memories: [], entities: [] } }))
   await page.goto('/search')

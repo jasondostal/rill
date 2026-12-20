@@ -83,41 +83,42 @@ test('list-view trash icon deletes with undo', async ({ page }) => {
 test('document ↔ entity association', async ({ page }) => {
   page.on('dialog', (d) => d.accept());
 
-  // Seed an entity to link against (via the authed API).
-  const seed = await page.request.post('/api/remember', {
-    data: { summary: 'pi is a small linux host', kind: 'fact', author: 'alice', entities: [{ name: 'pi', type: 'tool' }] },
-  });
+  // Raw capture never creates entities. Use a tool from the disposable
+  // graph fixture and follow its real ID throughout the document flow.
+  const seed = await page.request.get('/api/graph');
   expect(seed.ok()).toBe(true);
+  const tool = (await seed.json()).nodes.find(n=>/^tool:[a-zA-Z_][\w]*$/.test(n.id));
+  expect(tool, 'seed the test graph with a tool').toBeTruthy();
 
-  // Create a doc, then link it to tool:pi from the reader.
+  // Create a doc, then link it from the reader.
   await page.goto('/documents/new');
   await page.locator('.editor input').first().fill('Assoc Doc');
-  await page.locator('.editor textarea').fill('about pi');
+  await page.locator('.editor textarea').fill('about ' + tool.name);
   await page.click('button:has-text("Create")');
   await expect(page).toHaveURL(/\/documents\/[^/]+$/);
 
   await expect(page.locator('.no-assoc')).toBeVisible();
-  await page.click('button:has-text("+ Link entity")');
+  await page.getByRole('button',{name:'Link entity'}).click();
   await page.locator('.link-form select').selectOption('tool');
-  await page.locator('.link-form input').fill('pi');
+  await page.locator('.link-form input').fill(tool.id);
   await page.locator('.link-form button:has-text("Add")').click();
-  await expect(page.locator('.echip')).toContainText('pi');
+  await expect(page.locator('.echip')).toContainText(tool.name);
 
   // It shows on the entity page.
-  await page.goto('/entities/tool/pi');
+  await page.locator('.echip a').click();
   await expect(page.locator('.entity-docs')).toContainText('Assoc Doc');
 
   // "New document about this tool" prefills the entity and links on create.
   await page.locator('.ed-new').click();
-  await expect(page).toHaveURL(/\/documents\/new\?entity=tool%3Api/);
-  await expect(page.locator('.link-note')).toContainText('tool:pi');
-  await page.locator('.editor input').first().fill('About Pi Doc');
+  await expect(page).toHaveURL('/documents/new?entity=' + encodeURIComponent(tool.id));
+  await expect(page.locator('.link-note')).toContainText(tool.id);
+  await page.locator('.editor input').first().fill('About the tool');
   await page.click('button:has-text("Create")');
   await expect(page).toHaveURL(/\/documents\/[^/]+$/);
-  await expect(page.locator('.echip')).toContainText('pi');
+  await expect(page.locator('.echip')).toContainText(tool.name);
 
   // Unlink removes the chip.
-  await page.locator('.echip', { hasText: 'pi' }).locator('.unlink').click();
+  await page.locator('.echip', { hasText: tool.name }).locator('.unlink').click();
   await expect(page.locator('.echip')).toHaveCount(0);
 });
 
@@ -127,5 +128,5 @@ test('documents page reachable from sidebar', async ({ page }) => {
   await page.click('a[href="/documents"]');
   await expect(page).toHaveURL(/\/documents$/);
   await expect(page.locator('main h1')).toHaveText('Documents');
-  await expect(page.locator('a:has-text("+ New document")').first()).toBeVisible();
+  await expect(page.getByRole('link',{name:'New document'}).first()).toBeVisible();
 });
