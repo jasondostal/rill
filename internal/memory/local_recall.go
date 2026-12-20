@@ -197,7 +197,10 @@ func (s *Store) localView(root context.Context, p *rankProcess, job localJob) ([
 	msg := localMessage{Mode: "load", View: p.view, Slot: job.msg.Slot, Rows: docs}
 	warm, cancel := context.WithTimeout(root, 4*time.Minute)
 	defer cancel()
-	if s.local != nil {
+	// Only skip the queue during bootstrap or a cold worker restart.
+	// Switching projects and filters also loads a view, but the model is
+	// already resident. Concurrent readers can use their usual wait budget.
+	if s.local != nil && (p.cmd == nil || job.msg.Mode == "") {
 		s.local.warming.Store(true)
 		defer s.local.warming.Store(false)
 	}

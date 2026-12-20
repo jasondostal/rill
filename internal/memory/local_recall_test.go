@@ -359,6 +359,18 @@ func TestLocalRankWait(t *testing.T) {
 	}
 }
 
+// Observe the worker exactly while it is receiving a new view. A competing
+// reader at this instant should join the normal bounded queue.
+type observeLocalInput struct {
+	io.WriteCloser
+	check func()
+}
+
+func (o observeLocalInput) Write(data []byte) (int, error) {
+	o.check()
+	return o.WriteCloser.Write(data)
+}
+
 func TestLocalAlternatingViews(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -374,7 +386,15 @@ func TestLocalAlternatingViews(t *testing.T) {
 	}))
 	defer server.Close()
 	store := NewFreeform(NewClient(Config{URL: server.URL}), nil)
+	store.local = &localRanker{}
 	p := fakeLocal(t)
+	command := p.command
+	p.command = func() *exec.Cmd {
+		if !store.local.warming.Load() {
+			t.Fatal("cold start should let readers fall back immediately")
+		}
+		return command()
+	}
 	for range 3 {
 		for _, test := range []struct {
 			mode    string
@@ -395,6 +415,13 @@ func TestLocalAlternatingViews(t *testing.T) {
 			})
 			if result.err != nil || len(result.hits) != 1 || result.hits[0].Memory != want {
 				t.Fatalf("wrong %s view: %+v", want, result)
+			}
+			if p.view == 1 {
+				p.input = observeLocalInput{p.input, func() {
+					if store.local.warming.Load() {
+						t.Fatal("switching views on a running worker disabled local search for other readers")
+					}
+				}}
 			}
 		}
 	}
