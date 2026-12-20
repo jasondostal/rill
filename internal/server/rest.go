@@ -43,6 +43,7 @@ func newRestHandler(authMgr *auth.Manager, database *db.DB, memStore *memory.Sto
 	h.mux.HandleFunc("GET /api/orient", h.handleOrient)
 	h.mux.HandleFunc("POST /api/orient/regen", h.handleOrientRegen)
 	h.mux.HandleFunc("GET /api/entities", h.handleListEntities)
+	h.mux.HandleFunc("GET /api/graph", h.handleGraph)
 	h.mux.HandleFunc("GET /api/entity/{type}/{slug}", h.handleGetEntity)
 	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/hand_notes", h.handleEditHandNotes)
 	h.mux.HandleFunc("POST /api/entity/{type}/{slug}/promote", h.handlePromote)
@@ -311,6 +312,19 @@ func (h *restHandler) handleListEntities(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entities": rows})
+}
+
+func (h *restHandler) handleGraph(w http.ResponseWriter, r *http.Request) {
+	if !h.requireScope(w, r, "read") {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	g, err := h.memStore.Graph(r.Context())
+	if err != nil {
+		writeStoreError(w, "graph", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
 }
 
 func (h *restHandler) handleGetEntity(w http.ResponseWriter, r *http.Request) {

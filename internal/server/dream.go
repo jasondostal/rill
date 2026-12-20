@@ -13,6 +13,7 @@ import (
 // reviews. No request can configure a provider or invoke a model.
 func (h *restHandler) registerDreamRoutes() {
 	h.mux.HandleFunc("GET /api/dreams/status", h.dreamStatus)
+	h.mux.HandleFunc("GET /api/dreams/activity", h.dreamActivity)
 	h.mux.HandleFunc("POST /api/dreams/retry", h.retryReviews)
 	h.mux.HandleFunc("GET /api/dreams/reviews", h.listReviews)
 	h.mux.HandleFunc("POST /api/dreams/{id}/visibility", h.reviewVisibility)
@@ -107,6 +108,15 @@ func (h *restHandler) dreamStatus(w http.ResponseWriter, r *http.Request) {
 		memory.DreamStatus
 		Manage bool `json:"manage"`
 	}{h.memStore.DreamStatus(), hasScope(auth.IdentityFromContext(r.Context()).Scopes, "admin")}, nil)
+}
+
+func (h *restHandler) dreamActivity(w http.ResponseWriter, r *http.Request) {
+	if !h.requireScope(w, r, "read") {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	entries, err := h.memStore.DreamActivity(r.Context())
+	dreamResponse(w, map[string]any{"entries": entries}, err)
 }
 
 func (h *restHandler) reviewAccess(w http.ResponseWriter, r *http.Request) bool {

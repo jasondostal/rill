@@ -173,11 +173,38 @@ func TestAutomaticReconciliation(t *testing.T) {
 		t.Fatalf("unrelated interpretation in briefing: %v %+v", err, brief)
 	}
 	id := got.Findings[0].RunID
+	activity := func() []DreamEntry {
+		t.Helper()
+		list, err := s.DreamActivity(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	entries := activity()
+	if len(entries) != 2 || entries[0].ID != id || len(entries[0].Findings) != 1 || len(entries[1].Findings) != 0 {
+		t.Fatalf("activity should preserve the receipt without repeating superseded claims: %+v", entries)
+	}
+	point := entries[0].Findings[0]
+	if point.ID == "" || point.Kind != "change" || point.Salience != "handoff" || point.Relation.Predicate != "publishes" ||
+		len(point.Quotes) != 2 || point.Earlier[0] != initial.MemoryID || len(entries[0].Inputs) != 2 || entries[0].Targets != 1 {
+		t.Fatalf("missing evidence: %+v", entries[0])
+	}
 	for _, hidden := range []bool{true, false} {
 		if err = s.SetReviewHidden(ctx, id, hidden); err != nil {
 			t.Fatal(err)
 		}
 		cycle(false)
+		visible := activity()
+		if hidden {
+			for _, e := range visible {
+				if e.ID == id {
+					t.Fatal("hidden page returned in activity")
+				}
+			}
+		} else if len(visible) != 2 || len(visible[0].Findings) != 1 || visible[0].Findings[0].ID != point.ID {
+			t.Fatal("restoring a page broke its link")
+		}
 		v, err := s.Recall(ctx, q)
 		if err != nil || len(v.Memories) == 0 || v.Memories[0].ID == "" {
 			t.Fatal("withdrawal changed source")
@@ -193,6 +220,9 @@ func TestAutomaticReconciliation(t *testing.T) {
 	}
 	if err = writer.Forget(ctx, initial.MemoryID); err != nil {
 		t.Fatal(err)
+	}
+	if list := activity(); len(list) != 0 || calls != 4 {
+		t.Fatalf("reads exposed stale results or ran inference: %+v calls=%d", list, calls)
 	}
 	// "schedule" exists only in the interpretation. Neither that bridge
 	// nor the old claim can survive deletion of its source.
