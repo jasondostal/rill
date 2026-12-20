@@ -67,8 +67,9 @@ export function otherEnd(edge, id) {
   return edge.subject === id ? edge.object : edge.subject;
 }
 
-export function filterNetwork(all, { layer = '', type = '', predicate = '', history = false } = {}) {
+export function filterNetwork(all, { layer = '', type = '', predicate = '', history = false, matched = '' } = {}) {
   const incident = new Map(), byID = new Map();
+  const matches = { both:0, one:0, neither:0 };
   function add(id, edge) {
     if (!incident.has(id)) incident.set(id, []);
     incident.get(id).push(edge);
@@ -78,6 +79,13 @@ export function filterNetwork(all, { layer = '', type = '', predicate = '', hist
     if (layer && e.origin !== layer) continue;
     if (predicate && e.predicate !== predicate) continue;
     if (type && all.nodes.get(e.subject).type !== type && all.nodes.get(e.object).type !== type) continue;
+    if (e.origin === 'dream') {
+      const a = all.nodes.get(e.subject).type !== 'phrase';
+      const b = all.nodes.get(e.object).type !== 'phrase';
+      const group = a && b ? 'both' : a || b ? 'one' : 'neither';
+      matches[group]++;
+      if (layer === 'dream' && matched && group !== matched) continue;
+    }
     add(e.subject, e);
     if (e.object !== e.subject) add(e.object, e);
     byID.set(e.id, e);
@@ -91,7 +99,7 @@ export function filterNetwork(all, { layer = '', type = '', predicate = '', hist
   const ranked = [...nodes.values()].sort((a, b) => b.degree - a.degree ||
     b.mentions.length - a.mentions.length || Number(a.type === 'phrase') - Number(b.type === 'phrase') ||
     a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  return { nodes, ranked, edges: [...byID.values()], byID, sources: all.sources };
+  return { nodes, ranked, edges: [...byID.values()], byID, matches, sources: all.sources };
 }
 
 export function searchNodes(ranked, query, type = '') {

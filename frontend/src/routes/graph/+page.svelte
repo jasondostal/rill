@@ -33,6 +33,7 @@
   const layers = [['','All'],['saved','Saved'],['dream','Dreams']];
   let params = $derived(selection());
   let layer = $derived(params.get('layer') || '');
+  let matched = $derived(layer==='dream' ? params.get('matched') || '' : '');
   let type = $derived(params.get('type') || '');
   let predicate = $derived(params.get('predicate') || '');
   let history = $derived(params.has('history'));
@@ -41,7 +42,7 @@
   let source = $derived(params.get('source'));
   let all = $derived(snapshot && network(snapshot,entries,projects,source));
   let predicates = $derived([...new Set(all?.edges.map(e=>e.predicate))].sort((a,b)=>a.localeCompare(b)));
-  let view = $derived(all && filterNetwork(all,{layer, type, predicate, history}));
+  let view = $derived(all && filterNetwork(all,{layer, type, predicate, history, matched}));
   let edge = $derived(view?.byID.get(params.get('edge')));
   let node = $derived(view?.nodes.get(params.get('node')));
   let center = $derived(edge && !node?.links.includes(edge) ? view.nodes.get(edge.subject) : (node || view?.ranked[0]));
@@ -84,7 +85,7 @@
     pageIndex=0;
     listLimit=50;
     highlighted='';
-    const options = { layer,type,predicate,history, ...change };
+    const options = { layer,type,predicate,history,matched, ...change };
     const keep = filterNetwork(all,options).nodes.has(center?.id);
     return choose({ node:keep ? center.id : null, edge:null, from:null, to:null, ...change });
   }
@@ -151,7 +152,7 @@
       <NodeSearch bind:this={search} nodes={view.ranked} pick={n=>focus(n)} />
       <div class="segment layers" role="group" aria-label="Link origin">
         {#each layers as [id,name]}
-          <button aria-pressed={layer === id} onclick={()=>filter({layer:id})}>{name}</button>
+          <button aria-pressed={layer === id} onclick={()=>filter({layer:id,matched:null})}>{name}</button>
         {/each}
       </div>
       <button class="filters" class:active={filters || showFilters} aria-expanded={showFilters} onclick={()=>showFilters=!showFilters}>
@@ -174,6 +175,15 @@
         </label>
         <label class="check"><input type="checkbox" checked={history} onchange={e=>filter({history:e.currentTarget.checked ? '1' : ''})} />Include history</label>
         <button class="retry" onclick={reset}>Reset</button>
+      </div>
+    {/if}
+    {#if layer==='dream' && !warning}
+      <div class="matches" role="group" aria-label="Ends matching saved entities">
+        <span>Ends matching a saved name or alias</span>
+        {#each Object.entries(view.matches) as [id,n]}
+          <button aria-pressed={matched===id} disabled={!n && matched!==id}
+            onclick={()=>filter({matched:matched===id?'':id})}>{label(id)} <b>{n.toLocaleString()}</b></button>
+        {/each}
       </div>
     {/if}
     {#if missing}
@@ -233,7 +243,7 @@
       <details class="guide">
         <summary>How to read this graph</summary>
         <p>Arrows run from subject to object. Solid links were saved in the graph. Dashed links come from published interpretations. An amber dashed link flags a conflict. Select a link to read its evidence.</p>
-        <p>A dream can match a saved name or alias only when it identifies one entity. Other phrases stay separate within each project. The map groups repeated wording for exploration. It never merges records.</p>
+        <p>A dream can match a saved name or alias only when it identifies one entity. Other phrases stay separate within each project. In Dreams, choose Both, One or Neither to filter by how many ends matched. A date or preference can be useful even if it has no saved entity. The map never merges records.</p>
         <p>Use the sidebar for projects. Links follow their source memory, and links without a source are global. History includes closed relationships and earlier accounts. Withdrawn findings and forgotten sources are omitted.</p>
         <p>Press / to find a node. Drag the background to pan. Pinch, use Ctrl or ⌘ with the wheel, or use the zoom buttons. The center button resets the view.</p>
       </details>
@@ -309,6 +319,12 @@
   .guide { color:var(--text-dim); font-size:.78rem; max-width:85ch; margin-top:.3rem; }
   .guide summary { cursor:pointer; }
   .guide p { margin:.6rem 0; }
+  .matches { display:flex; align-items:center; flex-wrap:wrap; gap:.38rem; color:var(--text-dim); font-size:.77rem; margin:0 0 .85rem; }
+  .matches span { margin-right:.4rem; }
+  .matches button { border:1px solid var(--border-strong); border-radius:999px; min-height:32px; padding:0 .75rem; }
+  .matches b { color:var(--text); font-weight:550; font-variant-numeric:tabular-nums; margin-left:.25rem; }
+  .matches button:disabled { opacity:.6; cursor:default; }
+  .matches button:enabled:hover, .matches button[aria-pressed=true] { color:var(--accent-hi); background:var(--accent-bg); border-color:var(--accent-line); }
   .state { min-height:40vh; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.8rem; font-size:.9rem; text-align:center; color:var(--text-dim); }
   .notice { padding:.7rem 1rem; font-size:.82rem; color:var(--warning); border-radius:var(--radius); margin-bottom:.8rem; background:var(--warning-bg); }
   .source { display:flex; align-items:center; gap:.4rem 1rem; flex-wrap:wrap; color:var(--text-dim); padding:.65rem 1rem; margin-bottom:.85rem; background:var(--surface-2); border-radius:var(--radius); font-size:.8rem; overflow-wrap:anywhere; }
@@ -327,10 +343,12 @@
   }
   @media(max-width:768px), (pointer:coarse) {
     .icon,.filters, .legend button, .filterbar label, select { min-height:44px; min-width:44px; }
-    .segment button { height:40px; }
+    .segment button,.matches button { min-height:44px; }
     .map,aside { scroll-margin-top:3rem; }
   }
   @media(max-width:650px) {
+    .matches span { flex-basis:100%; }
+    .matches button { padding:0 .52rem; flex:auto; }
     .tools { display:grid; grid-template-columns:1fr auto; gap:.6rem; margin-bottom:.65rem; }
     .layers { order:3; grid-column:span 2; }
     .layers button { flex:1; }

@@ -30,7 +30,8 @@ export function count(n, name, plural = name + 's') {
 }
 
 export function shortID(id) {
-  return recordKey(id).slice(0, 10);
+  const key = recordKey(id);
+  return key.length > 13 ? key.slice(0,5) + '…' + key.slice(-6) : key;
 }
 
 export const roles = [

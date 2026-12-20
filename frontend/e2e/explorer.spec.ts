@@ -165,6 +165,7 @@ test('read-only, empty, partial and retry states remain usable',async ({page})=>
   await expect(page.locator('.totals')).toContainText('4 dream links');
   await page.goto('/dreams');
   await button(page,'Inspect review').click();
+  await expect(page.locator('.reading-pane .receipt-id')).toBeVisible();
   await expect(button(page,'Hide review')).toHaveCount(0);
   await expect(button(page,'Hidden')).toHaveCount(0);
   await page.route('**/api/graph', route=>route.fulfill({status:500,json:{}}),{times:1});
@@ -172,6 +173,7 @@ test('read-only, empty, partial and retry states remain usable',async ({page})=>
   data.graph.nodes=[];
   data.graph.edges=[];
   await page.goto('/graph');
+  await expect(page.getByRole('alert')).toContainText('Could not load the graph');
   await button(page,'Retry').click();
   await expect(page.locator('main')).toContainText('No graph connections yet');
   await page.goto('/dreams');
@@ -225,6 +227,27 @@ test('explain real ranking fields without turning scores into confidence', async
 
 test.describe('phone interaction',()=>{
   test.use({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  test('separate unique entity matches from review wording',async ({page})=>{
+    const data=example();
+    data.entries[3].findings[0].relation.subject='Observatory software';
+    await serveExample(page,data);
+    await page.goto('/graph?layer=dream');
+    const options=page.getByRole('group',{name:'Ends matching saved entities'});
+    await expect(options).toContainText('Both 1');
+    await expect(options).toContainText('One 2');
+    await expect(options).toContainText('Neither 1');
+    await options.getByRole('button',{name:'Neither 1'}).tap();
+    await expect(page.locator('.totals')).toContainText('1 dream link');
+    await page.locator('aside .links button.link').first().tap();
+    await expect(page.locator('aside')).toContainText('Neither matched a unique saved name or alias.');
+    await options.getByRole('button',{name:'Neither 1'}).tap();
+    await expect(page.locator('.totals')).toContainText('4 dream links');
+    await options.getByRole('button',{name:'Both 1'}).tap();
+    await page.locator('.layers button').filter({hasText:'All'}).tap();
+    await expect(page.locator('.totals')).toContainText('26 saved links');
+    expect(page.url()).not.toContain('matched=');
+    await checkWidth(page);
+  });
   test('navigate from a diagram to a decision, its evidence and the review', async ({page})=>{
     await serveExample(page);
     await page.goto('/graph');
@@ -312,4 +335,25 @@ test('a dense graph runs off the UI thread and wide labels fit at multiple width
   await verify();
   await button(page,'List').click();
   await expect(page.locator('.node-list')).toContainText('Show more nodes');
+});
+
+test('recover from an interrupted route download at the same address', async ({page})=>{
+  await serveExample(page);
+  let failed=false;
+  await page.route('**/*',route=>{
+    const path=decodeURIComponent(new URL(route.request().url()).pathname);
+    // In a SvelteKit build nodes 0 and 1 are the root layout and error
+    // boundary. Interrupt only the page chunk, then allow the next load.
+    if(!failed && (/\/_app\/immutable\/nodes\/(?![01]\.)\d+\.[^/]+\.js$/.test(path) ||
+        path.endsWith('/routes/dreams/+page.svelte'))){
+      failed=true;
+      return route.fulfill({status:503,body:'Test interruption'});
+    }
+    return route.fallback();
+  });
+  await page.goto('/dreams?finding=f1');
+  await button(page,'Reload view').click();
+  await expect(page.locator('article h2')).toHaveText('Weekly report');
+  await expect(page).toHaveURL(/\/dreams\?finding=f1$/);
+  expect(failed).toBe(true);
 });

@@ -52,14 +52,18 @@ export function neighborhoodLabels(points, center, width, height, radius, leaf, 
     const verb = p.e.predicate.replaceAll('_',' ');
     const extra = p.edges.length>1 ? ' +'+(p.edges.length-1) : '';
     let best;
-    for (const t of [p.t,.54,.62,.46,.69,.4,.74]) {
-      const x = p.x*t, y = p.y*t;
-      const space = Math.min(compact?74:138,room(x,y,20)-14);
-      if (space < 23 || space <= best?.space) continue;
-      const label = fit(verb,space,11,450,extra);
-      if (label.w > space || label.text.startsWith('…')) continue;
-      best = { x,y,space,w:label.w+14,h:20,text:label.text };
-      if (label.text === verb+extra) break;
+    // Keep the line inside the 20 px tag. On a narrow screen a small
+    // vertical offset can preserve a whole verb beside the hub label.
+    position: for (const shift of [0,-7,7]) {
+      for (const t of [p.t,.54,.62,.46,.67,.4,.74]) {
+        const x = p.x*t, y = p.y*t+shift;
+        const space = Math.min(compact?74:138,room(x,y,20)-14);
+        if (space < 23 || space <= best?.space) continue;
+        const label = fit(verb,space,11,450,extra);
+        if (label.w > space || label.text.startsWith('…')) continue;
+        best = { x,y,space,w:label.w+14,h:20,text:label.text };
+        if (label.text === verb+extra) break position;
+      }
     }
     if (best) {
       p.tag = best;

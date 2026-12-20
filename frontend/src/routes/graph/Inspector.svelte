@@ -55,8 +55,15 @@
       {@const f = edge.finding}
       <div class="meta"><span>{label(f.section)}</span><b class:warn={edge.conflict}>{edge.conflict ? 'Unresolved conflict' : label(f.kind)}</b></div>
       <p class="point">{f.text}</p>
-      {#if f.relation.subject !== view.nodes.get(edge.subject).name || f.relation.object !== view.nodes.get(edge.object).name}
-        <p>Matched by name or alias. The review used “{f.relation.subject}” and “{f.relation.object}”.</p>
+      {@const a = view.nodes.get(edge.subject)}
+      {@const b = view.nodes.get(edge.object)}
+      {#if a.type==='phrase' && b.type==='phrase'}
+        <p>Both ends use wording from the review. Neither matched a unique saved name or alias.</p>
+      {:else if a.type==='phrase' || b.type==='phrase'}
+        <p>{a.type==='phrase'?b.name:a.name} matched a saved entity. The other end is a phrase from the review.</p>
+      {/if}
+      {#if f.relation.subject !== a.name || f.relation.object !== b.name}
+        <p>The review used “{f.relation.subject}” and “{f.relation.object}”.</p>
       {/if}
       <a href={detailsHref(f)} class="follow">Open in Dreams <ArrowUpRight size={15} /></a>
       <h3>Evidence</h3>
