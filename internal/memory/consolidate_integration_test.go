@@ -175,18 +175,21 @@ func TestAutomaticReconciliation(t *testing.T) {
 	id := got.Findings[0].RunID
 	activity := func() []DreamEntry {
 		t.Helper()
-		list, err := s.DreamActivity(ctx)
+		list, err := s.DreamActivity(ctx, next.MemoryID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return list
+		if (len(list.Entries) > 0 && list.Coverage != "reviewed") || (len(list.Entries) == 0 && list.Coverage != "pending") {
+			t.Fatalf("inconsistent review coverage: %+v", list)
+		}
+		return list.Entries
 	}
 	entries := activity()
 	if len(entries) != 2 || entries[0].ID != id || len(entries[0].Findings) != 1 || len(entries[1].Findings) != 0 {
 		t.Fatalf("activity should preserve the receipt without repeating superseded claims: %+v", entries)
 	}
 	point := entries[0].Findings[0]
-	if point.ID == "" || point.Kind != "change" || point.Salience != "handoff" || point.Relation.Predicate != "publishes" ||
+	if point.ID == "" || point.ID != got.Findings[0].ID || point.Kind != "change" || point.Salience != "handoff" || point.Relation.Predicate != "publishes" ||
 		len(point.Quotes) != 2 || point.Earlier[0] != initial.MemoryID || len(entries[0].Inputs) != 2 || entries[0].Targets != 1 {
 		t.Fatalf("missing evidence: %+v", entries[0])
 	}

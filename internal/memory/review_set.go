@@ -85,19 +85,27 @@ func currentReviews(policy *dream.Policy, notes []dream.Note, rows []storedPage)
 // Scope all dependencies, including the overview window. A new note
 // invalidates an older handoff immediately, before the worker catches up.
 func (s *Store) readReviews(ctx context.Context, project string, all bool) (*reviews, error) {
+	r, _, err := s.reviewSnapshot(ctx, project, all, false)
+	return r, err
+}
+
+// A source trace needs the current notes even before the first review.
+// Other readers can skip that work when there are no published pages.
+func (s *Store) reviewSnapshot(ctx context.Context, project string, all, trace bool) (*reviews, []dream.Note, error) {
 	if s.auto == nil || s.auto.policy == nil {
-		return &reviews{}, nil
+		return &reviews{}, nil, nil
 	}
 	where, filter := reviewScope(project, all)
 	rows, err := s.pages(ctx, where)
-	if err != nil || len(rows) == 0 {
-		return &reviews{}, err
+	if err != nil || (len(rows) == 0 && !trace) {
+		return &reviews{}, nil, err
 	}
 	notes, err := s.dreamNotes(ctx, now(), filter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return currentReviews(s.auto.policy, notes, rows)
+	r, err := currentReviews(s.auto.policy, notes, rows)
+	return r, notes, err
 }
 
 // ReviewInfo exposes only current, visible findings and the identifiers

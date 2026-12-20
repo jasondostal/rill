@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jasondostal/rill/internal/dream"
@@ -34,30 +35,81 @@ type DreamEntry struct {
 }
 
 type ActivityFinding struct {
-	ID       string `json:"id"`
 	Salience string `json:"salience,omitempty"`
 	RecallFinding
 }
 
+type Activity struct {
+	Entries  []DreamEntry `json:"entries"`
+	Coverage string       `json:"coverage,omitempty"`
+}
+
+// Only explain the requested source. Never return a policy, hidden page ID
+// or list of private inputs. This is the same revision test as DreamStatus.
+func (r *reviews) coverage(source string, notes []dream.Note) string {
+	if source == "" {
+		return ""
+	}
+	if r.eligible == nil {
+		return "disabled"
+	}
+	if !strings.HasPrefix(source, "memory:") {
+		source = "memory:" + source
+	}
+	source = normalizeMemoryID(source)
+	for _, n := range notes {
+		if normalizeMemoryID(n.ID) != source {
+			continue
+		}
+		if r.done[n.ID] {
+			return "reviewed"
+		}
+		if _, ok := r.eligible[n.ID]; ok {
+			return "pending"
+		}
+		return "local"
+	}
+	return "unavailable"
+}
+
 // Use an opaque, stable locator in browser history. Reconciliation can change
 // a finding's position within the surviving set at any time.
-func activityFinding(f RecallFinding, salience string) ActivityFinding {
-	b, _ := json.Marshal(f.Finding)
+func (f RecallFinding) activityID() string {
+	b, _ := json.Marshal(struct {
+		Finding
+		Relation *Relation `json:"relation,omitempty"`
+	}{f.Finding, f.Relation})
 	key := sha256.Sum256(b)
-	return ActivityFinding{ID: fmt.Sprintf("%x", key[:16]), Salience: salience, RecallFinding: f}
+	return fmt.Sprintf("%x", key[:16])
+}
+
+func activityFinding(f RecallFinding, salience string) ActivityFinding {
+	f.ID = f.activityID()
+	return ActivityFinding{Salience: salience, RecallFinding: f}
 }
 
 // DreamActivity projects the same valid heads and reconciled findings used in
 // retrieval. Drafts, withdrawn pages and superseded wording never enter the
 // response. The administrative withdrawal ledger is a separate endpoint.
-func (s *Store) DreamActivity(ctx context.Context) ([]DreamEntry, error) {
-	r, err := s.readReviews(ctx, "", true)
+func (s *Store) DreamActivity(ctx context.Context, source string) (*Activity, error) {
+	r, notes, err := s.reviewSnapshot(ctx, "", true, source != "")
 	if err != nil {
 		return nil, err
 	}
 	items := make(map[string][]ActivityFinding)
+	// A manually submitted briefing can contain the same finding twice.
+	// Keep both inspectable without giving two rows the same selection ID.
+	seen := make(map[string]int)
+	identify := func(f RecallFinding, level string) ActivityFinding {
+		found := activityFinding(f, level)
+		seen[found.ID]++
+		if n := seen[found.ID]; n > 1 {
+			found.ID = fmt.Sprintf("%s-%d", found.ID, n)
+		}
+		return found
+	}
 	for _, f := range r.resolve() {
-		items[f.RunID] = append(items[f.RunID], activityFinding(f.RecallFinding, f.level))
+		items[f.RunID] = append(items[f.RunID], identify(f.RecallFinding, f.level))
 	}
 	result := make([]DreamEntry, 0, len(r.valid))
 	for _, p := range r.valid {
@@ -96,7 +148,7 @@ func (s *Store) DreamActivity(ctx context.Context) ([]DreamEntry, error) {
 		entry := DreamEntry{
 			ID: h.RunID, Project: brief.Project, Published: h.Published, Type: "briefing",
 			Model: brief.Output.Model, Version: brief.PromptVersion, CostUSD: brief.Output.CostUSD,
-			Targets: len(brief.Inputs), Findings: []ActivityFinding{},
+			Targets: len(brief.Inputs), Inputs: []dream.Ref{}, Findings: []ActivityFinding{},
 		}
 		for _, input := range brief.Inputs {
 			at, err := time.Parse(time.RFC3339Nano, input.Revision)
@@ -106,12 +158,12 @@ func (s *Store) DreamActivity(ctx context.Context) ([]DreamEntry, error) {
 			entry.Inputs = append(entry.Inputs, dream.Ref{ID: input.MemoryID, Revision: at})
 		}
 		for _, f := range brief.Output.Findings {
-			entry.Findings = append(entry.Findings, activityFinding(RecallFinding{Finding: f, EvidenceThrough: brief.Cutoff}, ""))
+			entry.Findings = append(entry.Findings, identify(RecallFinding{Finding: f, EvidenceThrough: brief.Cutoff}, ""))
 		}
 		result = append(result, entry)
 	}
 	slices.SortFunc(result, func(a, b DreamEntry) int {
 		return cmp.Or(b.Published.Compare(a.Published), cmp.Compare(a.ID, b.ID))
 	})
-	return result, nil
+	return &Activity{Entries: result, Coverage: r.coverage(source, notes)}, nil
 }

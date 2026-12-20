@@ -96,6 +96,7 @@ func (s *Store) publishedEvidence(ctx context.Context, project, query string, se
 // RecallFinding preserves the published interpretation and its original
 // citations. The extra fields describe this read and never enter a draft.
 type RecallFinding struct {
+	ID         string        `json:"id,omitempty"` // stable activity link for explained results
 	Historical bool          `json:"historical,omitempty"`
 	Relation   *Relation     `json:"relation,omitempty"`
 	Quotes     []dream.Quote `json:"quotes,omitempty"`

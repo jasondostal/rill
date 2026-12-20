@@ -115,8 +115,8 @@ func (h *restHandler) dreamActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	entries, err := h.memStore.DreamActivity(r.Context())
-	dreamResponse(w, map[string]any{"entries": entries}, err)
+	activity, err := h.memStore.DreamActivity(r.Context(), r.URL.Query().Get("source"))
+	dreamResponse(w, activity, err)
 }
 
 func (h *restHandler) reviewAccess(w http.ResponseWriter, r *http.Request) bool {

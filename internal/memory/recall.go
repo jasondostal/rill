@@ -295,6 +295,11 @@ func (s *Store) Recall(ctx context.Context, q RecallQuery) (*RecallResult, error
 			result.Entities = ents
 		}
 	}
+	if q.Explain {
+		for i := range result.Findings {
+			result.Findings[i].ID = result.Findings[i].activityID()
+		}
+	}
 	return result, nil
 }
 

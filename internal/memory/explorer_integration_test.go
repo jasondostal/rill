@@ -74,11 +74,11 @@ func TestBriefingActivity(t *testing.T) {
 	ctx := t.Context()
 	check := func(want int) []DreamEntry {
 		t.Helper()
-		log, err := s.DreamActivity(ctx)
-		if err != nil || log == nil || len(log) != want {
+		log, err := s.DreamActivity(ctx, "")
+		if err != nil || log.Entries == nil || len(log.Entries) != want || log.Coverage != "" {
 			t.Fatalf("activity: %+v %v", log, err)
 		}
-		return log
+		return log.Entries
 	}
 	note, err := s.Capture(ctx, "I prefer a small telescope.")
 	if err != nil {
@@ -89,7 +89,7 @@ func TestBriefingActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := Finding{Kind: "report", Scope: "Equipment", Section: "preferences", Text: "Prefers compact telescopes.", Sources: []string{note.MemoryID}}
-	output := DreamOutput{Model: "fixture", Settings: "private-setting", Findings: []Finding{f}}
+	output := DreamOutput{Model: "fixture", Settings: "private-setting", Findings: []Finding{f, f}}
 	if _, err = s.SubmitDream(ctx, packet.ID, output); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,8 @@ func TestBriefingActivity(t *testing.T) {
 	}
 	b := check(1)[0]
 	if b.Type != "briefing" || b.Model != "fixture" || b.CostUSD != nil || b.Published.IsZero() || len(b.Inputs) != 1 ||
-		b.Inputs[0].ID != note.MemoryID || len(b.Findings) != 1 || b.Findings[0].RunID != b.ID || b.Findings[0].Text != f.Text || b.Findings[0].ID == "" {
+		b.Inputs[0].ID != note.MemoryID || len(b.Findings) != 2 || b.Findings[0].RunID != b.ID || b.Findings[0].Text != f.Text ||
+		b.Findings[0].ID == "" || b.Findings[0].ID == b.Findings[1].ID {
 		t.Fatalf("incomplete briefing: %+v", b)
 	}
 	text := "I prefer larger telescopes now."
@@ -107,4 +108,32 @@ func TestBriefingActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+func TestSourceCoverageBeforeFirstReview(t *testing.T) {
+	s, manual := autoStore(t)
+	ctx := WithSource(verifiedWriter(t.Context()), Source{Channel: "mcp", Project: "studio"})
+	note, err := s.Capture(ctx, "Gallery plans for the morning.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(store *Store, source, want string) {
+		t.Helper()
+		got, err := store.DreamActivity(ctx, source)
+		if err != nil || got.Coverage != want || len(got.Entries) != 0 {
+			t.Fatalf("want %q, got %+v (%v)", want, got, err)
+		}
+	}
+	check(manual, note.MemoryID, "disabled")
+	check(s, note.MemoryID, "pending")
+	check(s, "memory:unknown", "unavailable")
+	changed := "Confidential Gallery plans."
+	if _, err = s.EditMemory(ctx, note.MemoryID, EditMemoryPatch{Memory: &changed}); err != nil {
+		t.Fatal(err)
+	}
+	check(s, note.MemoryID, "local")
+	if err := s.Forget(ctx, note.MemoryID); err != nil {
+		t.Fatal(err)
+	}
+	check(s, note.MemoryID, "unavailable")
 }
