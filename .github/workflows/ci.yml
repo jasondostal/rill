@@ -147,6 +147,9 @@ jobs:
   # ── Trivy filesystem scan (dependencies) ─────────────────────
   trivy-fs:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # Upload the filesystem scan to code scanning.
     steps:
       - uses: actions/checkout@v6
       - uses: aquasecurity/trivy-action@v0.36.0
@@ -173,6 +176,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      security-events: write # Upload the image scan to code scanning.
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4

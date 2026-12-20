@@ -32,8 +32,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o rill ./cmd/r
 
 # Stage 3: minimal runtime. Alpine for curl-based healthcheck; the binary
 # is static so it runs unmodified.
-FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
-RUN apk add --no-cache ca-certificates curl
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+RUN apk add --no-cache 'busybox>=1.38.0-r12' ca-certificates curl
 RUN adduser -D -h /app rill && mkdir -p /var/lib/rill && chown rill:rill /var/lib/rill
 COPY --from=builder /app/rill /usr/local/bin/rill
 USER rill
