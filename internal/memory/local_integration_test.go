@@ -97,6 +97,47 @@ func TestLocalPreparesCommittedWording(t *testing.T) {
 	}
 }
 
+func TestLocalRecheckSelectedRecords(t *testing.T) {
+	s := NewFreeform(newTestStore(t).db, nil)
+	ctx := t.Context()
+	add := func(body string) string {
+		t.Helper()
+		r, err := s.Capture(WithSource(ctx, Source{Project: "gallery", Channel: "mcp"}), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.MemoryID
+	}
+	first, second := add("Doors open at eight."), add("Entry is free.")
+	moved, forgotten := add("Courtyard closes at ten."), add("Tickets are required.")
+	add("Not selected by the ranker.")
+	project, edited := "courtyard", "Doors open at seven."
+	if _, err := s.EditMemory(ctx, first, EditMemoryPatch{Memory: &edited}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EditMemory(ctx, moved, EditMemoryPatch{Project: &project}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Forget(ctx, forgotten); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{second, moved, forgotten, "memory:missing", first}
+	where := RecallQuery{Project: "gallery"}.where("")
+	seen, err := s.recheckLocal(ctx, where, ids)
+	if err != nil || len(seen) != 2 || seen[first].Memory != edited || seen[second].Memory != "Entry is free." {
+		t.Fatalf("scoped verification: %v %+v", err, seen)
+	}
+	seen, err = s.recheckLocal(ctx, RecallQuery{}.where(""), ids)
+	if err != nil || len(seen) != 3 || seen[moved].Project != project {
+		t.Fatalf("global verification: %v %+v", err, seen)
+	}
+	for _, bad := range []string{"person:elsewhere", "memory:two words"} {
+		if _, err := s.recheckLocal(ctx, where, []string{first, bad}); err != errWorker {
+			t.Fatalf("accepted invalid memory id %q: %v", bad, err)
+		}
+	}
+}
+
 func TestLocalMissingModel(t *testing.T) {
 	ctx := t.Context()
 	s := NewFreeform(newTestStore(t).db, nil)

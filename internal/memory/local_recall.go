@@ -106,14 +106,13 @@ func (l *localRanker) rank(ctx context.Context, where, mode, query string, scope
 	if l == nil || l.warming.Load() || utf8.RuneCountInString(query) > 2000 {
 		return failure
 	}
-	limit := 2 * time.Second
+	// A briefing can queue behind a lookup or share the database with
+	// the explorer. Bound both time on the worker and the entire wait.
+	work, total := 3*time.Second, 4*time.Second
 	if mode == "recall" {
-		limit = 4 * time.Second
+		work, total = 4*time.Second, 6*time.Second
 	}
-	// A short briefing can arrive behind a slower lookup on the single
-	// worker. Allow up to two more seconds in total for contention, but
-	// keep the existing deadline for the search itself after handoff.
-	limited, cancel := context.WithTimeout(ctx, limit+2*time.Second)
+	limited, cancel := context.WithTimeout(ctx, total)
 	defer cancel()
 	job := localJob{
 		ctx: limited, where: where, out: make(chan localResult, 1),
@@ -126,7 +125,7 @@ func (l *localRanker) rank(ctx context.Context, where, mode, query string, scope
 		return failure
 	case l.jobs <- job:
 	}
-	timer := time.NewTimer(limit)
+	timer := time.NewTimer(work)
 	defer timer.Stop()
 	select {
 	case <-limited.Done():
@@ -286,12 +285,19 @@ func (s *Store) localSearch(root context.Context, p *rankProcess, job localJob) 
 }
 
 func (s *Store) recheckLocal(ctx context.Context, where string, ids []string) (map[string]MemoryHit, error) {
+	// Read the ranked records directly. WHERE id IN on the table scans
+	// the whole archive again. Keep the original scope and live filters.
+	for _, id := range ids {
+		if !strings.HasPrefix(id, "memory:") {
+			return nil, errWorker
+		}
+	}
 	literals, err := recallIDs(ids)
 	if err != nil {
 		return nil, errWorker
 	}
 	var rows []MemoryHit
-	if err := s.db.First(ctx, `SELECT `+recallFields+` FROM memory WHERE id IN `+literals+` AND `+where+";", &rows); err != nil {
+	if err := s.db.First(ctx, `SELECT `+recallFields+` FROM `+literals+` WHERE `+where+";", &rows); err != nil {
 		return nil, errWorker
 	}
 	byID := make(map[string]MemoryHit, len(rows))

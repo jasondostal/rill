@@ -232,7 +232,7 @@ func TestLocalLiveEvidence(t *testing.T) {
 			t.Error("lost scope")
 		}
 		hits := []MemoryHit{first}
-		if strings.Contains(stmt, "id IN [memory:x]") {
+		if strings.Contains(stmt, "FROM [memory:x] WHERE") {
 			hits = nil
 			if current.ID != "" {
 				hits = append(hits, current)
@@ -320,7 +320,9 @@ func TestLocalRankWait(t *testing.T) {
 	}{
 		{"briefing behind a lookup", "orient", 2200 * time.Millisecond, sec / 2, 10 * sec, 2700 * time.Millisecond, true},
 		{"two long lookups", "recall", 2200 * time.Millisecond, 2200 * time.Millisecond, 10 * sec, 4400 * time.Millisecond, true},
-		{"slow briefing", "orient", 0, 5 * sec, 10 * sec, 2 * sec, false},
+		{"briefing sharing the database", "orient", sec, 2500 * time.Millisecond, 10 * sec, 3500 * time.Millisecond, true},
+		{"slow briefing", "orient", 0, 5 * sec, 10 * sec, 3 * sec, false},
+		{"briefing combined limit", "orient", 2 * sec, 2500 * time.Millisecond, 10 * sec, 4 * sec, false},
 		{"slow lookup", "recall", 0, 7 * sec, 10 * sec, 4 * sec, false},
 		{"long queue", "orient", 5 * sec, sec, 10 * sec, 4 * sec, false},
 		{"combined limit", "recall", 5 * sec, 2 * sec, 10 * sec, 6 * sec, false},
