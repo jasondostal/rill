@@ -245,7 +245,11 @@ test('explain real ranking fields without turning scores into confidence', async
 });
 
 test.describe('phone interaction',()=>{
-  test.use({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  test.use({
+    viewport:{width:390,height:844},hasTouch:true,
+    // Firefox supports touch and narrow viewports, but has no mobile mode.
+    isMobile: async ({browserName}, use) => use(browserName !== 'firefox')
+  });
   test('separate unique entity matches from review wording',async ({page})=>{
     const data=example();
     data.entries[3].findings[0].relation.subject='Observatory software';

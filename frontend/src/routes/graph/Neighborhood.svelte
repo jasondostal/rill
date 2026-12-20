@@ -25,7 +25,10 @@
   let hot = $derived(hovered || highlighted || edge?.id);
   let points = $derived.by(() => {
     const show = pairs.slice(offset, offset + size);
-    const rx = Math.max(1, cx - (compact ? 49 : 70)), ry = Math.max(1, cy - 39);
+    const rx = Math.max(1, cx - (compact ? 49 : 70));
+    // The top label sits 10px above the disc. Leave room for its full
+    // ascent and outline, including the taller SVG text box in Firefox.
+    const ry = Math.max(1, cy - leaf - 31);
     return show.map((pair, i) => {
       const angle = show.length <= 2 ? i * Math.PI : 2 * Math.PI * i / show.length - Math.PI / 2;
       const x = rx * Math.cos(angle), y = ry * Math.sin(angle);
